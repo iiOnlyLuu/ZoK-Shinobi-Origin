@@ -1,4 +1,4 @@
--- ZoK | Shinobi Origins | r03
+-- ZoK | Shinobi Origins | r04
 local Players=game:GetService('Players')
 local RS=game:GetService('ReplicatedStorage')
 local Tags=game:GetService('CollectionService')
@@ -40,7 +40,7 @@ local aim=requireGame(client.aim)
 local abilities=requireGame(RS.shared.config.abilities)
 local kuromuRaid=requireGame(RS.shared.config.kuromu)
 local shukakoRaid=requireGame(RS.shared.config.shukako)
-local api={revision='r03'};env.ZoKShinobi=api
+local api={revision='r04'};env.ZoKShinobi=api
 local alive,running=true,false
 local mode='quest'
 local rankRequest
@@ -1033,9 +1033,38 @@ local function raidPlan(id,profile,rank,awake,cycle,now)
  if seconds>0 then return {kind='cooldown',label=string.format('Raid %02d:%02d',math.floor(seconds/60),seconds%60),seconds=seconds}end
  return {kind='accept',label='Ready · Start Saara mission'}
 end
+-- El estado del servidor prevalece sobre referencias de jefes destruidos.
+local function reconcileRaid(id,rank,cycle,now)
+ local awake=raidAwake(id)
+ local model=liveBossId(id)
+ if awake then
+  cycle.seenAlive=true;cycle.absentSince=nil
+  if model then cycle.health=model:FindFirstChildOfClass('Humanoid')end
+  return true
+ end
+ if not cycle.seenAlive then return false end
+ local finished=cycle.health and cycle.health.Health<=0
+ if id=='shukako'and rank.shukako_quest then finished=true end
+ local list=workspace:GetAttribute(quests.ALIVE_ATTRIBUTE or'bosses_alive')
+ if type(list)=='string'then
+  cycle.absentSince=cycle.absentSince or now
+  if now-cycle.absentSince>=3 then finished=true end
+ end
+ if id=='kuromu'then
+  local gate=kuromuRaid.map_part(kuromuRaid.GATE)
+  finished=finished or(gate~=nil and gate:GetAttribute('open')==false)
+ end
+ if not finished then return true end -- Sin confirmacion no se confunde streaming con derrota.
+ cycle.seenAlive=false;cycle.health=nil;cycle.absentSince=nil
+ cycle.payment=nil;cycle.lastUsed=now
+ if raidFocus==id then raidFocus=nil end
+ return false
+end
 raidPreparation=function(id)
  local profile=state.profile();if not profile then return end
- return raidPlan(id,profile,state.rank(),raidAwake(id),raidSession.cycles[id],workspace:GetServerTimeNow())
+ local rank=state.rank();local now=workspace:GetServerTimeNow()
+ local cycle=raidSession.cycles[id]or{lastUsed=0};raidSession.cycles[id]=cycle
+ return raidPlan(id,profile,rank,reconcileRaid(id,rank,cycle,now),cycle,now)
 end
 local function raidPoint(definition)
  local marker=workspace:FindFirstChild(definition.config.marker,true)
@@ -1070,21 +1099,9 @@ local function selectedRaidStep()
  local now=workspace:GetServerTimeNow();local offers={};local notice
  for id,definition in pairs(raidDefinitions)do if cfg.bossSelection[id]then
   local cycle=raidSession.cycles[id]or{lastUsed=0};raidSession.cycles[id]=cycle
-  local awake=raidAwake(id)
-  local liveModel=liveBossId(id)
-  if awake then
-   cycle.seenAlive=true
-   if liveModel then cycle.health=liveModel:FindFirstChildOfClass('Humanoid')end
-  elseif cycle.seenAlive then
-   local defeated=cycle.health and cycle.health.Health<=0
-   if id=='kuromu'then
-    local gate=kuromuRaid.map_part(kuromuRaid.GATE)
-    defeated=defeated or(gate~=nil and gate:GetAttribute('open')==false)
-   end
-   if defeated then cycle.seenAlive=false;cycle.payment=nil;cycle.lastUsed=now;if raidFocus==id then raidFocus=nil end
-   else awake=true end -- Descargar una zona no confirma la derrota.
-  end
-  local plan=raidPlan(id,profile,state.rank(),awake,cycle,now)
+  local rank=state.rank()
+  local awake=reconcileRaid(id,rank,cycle,now)
+  local plan=raidPlan(id,profile,rank,awake,cycle,now)
   if plan.kind=='level'or plan.kind=='cooldown'then notice=notice or plan.label
   else offers[#offers+1]={id=id,definition=definition,cycle=cycle,plan=plan}end
  end end
@@ -1099,7 +1116,9 @@ local function selectedRaidStep()
   if plan.kind=='spawn'then
    local model=liveBossId(id)
    if model then raidFocus=id;bossTarget=model;return raidFight(model)end
-   local at=raidPoint(definition);if at then move(at,10)end
+   local arena=id=='shukako'and shukakoRaid.arena_model()
+   local at=arena and position(arena)or raidPoint(definition)
+   if at then move(at,10)end
    return 'Raid awake · Waiting for '..id..' to load'
   elseif plan.kind=='payment'then
    local payment=cycle.payment
