@@ -1,4 +1,4 @@
--- ZoK | Shinobi Origins
+-- ZoK | Shinobi Origins | r02
 local Players=game:GetService('Players')
 local RS=game:GetService('ReplicatedStorage')
 local Tags=game:GetService('CollectionService')
@@ -40,7 +40,7 @@ local aim=requireGame(client.aim)
 local abilities=requireGame(RS.shared.config.abilities)
 local kuromuRaid=requireGame(RS.shared.config.kuromu)
 local shukakoRaid=requireGame(RS.shared.config.shukako)
-local api={};env.ZoKShinobi=api
+local api={revision='r02'};env.ZoKShinobi=api
 local alive,running=true,false
 local mode='quest'
 local rankRequest
@@ -319,7 +319,7 @@ do
   ground.points=nil;ground.goal=nil;ground.computing=false;ground.repath=false;ground.generation+=1
  end
  local function reset()
-  clearPath();ground.lastCompute=-math.huge;ground.lastCommand=0;ground.lastPosition=nil;ground.progressAt=nil;ground.status='Idle';ground.enemy=nil;ground.phase='approach';ground.phaseUntil=0;ground.shotUntil=0
+  clearPath();ground.lastCompute=-math.huge;ground.lastCommand=0;ground.lastPosition=nil;ground.progressAt=nil;ground.status='Idle';ground.enemy=nil;ground.localRouting=false;ground.phase='approach';ground.phaseUntil=0;ground.shotUntil=0
   if ground.sprintBefore~=nil then
    if animate.sprint_on()~=ground.sprintBefore then animate.toggle_sprint()end
    ground.sprintBefore=nil
@@ -339,7 +339,7 @@ do
  local function inCombat(root)return visibleRange(root,cfg.legitDistance+1.5)end
  local function setEnemy(target)
   if ground.enemy==target then return end
-  clearPath();ground.enemy=target;ground.phase='approach';ground.phaseUntil=0;ground.shotUntil=0
+  clearPath();ground.localRouting=false;ground.enemy=target;ground.phase='approach';ground.phaseUntil=0;ground.shotUntil=0
  end
  local function phase(name,duration)
   ground.phase=name;ground.phaseUntil=os.clock()+duration
@@ -394,13 +394,40 @@ do
   local generation=ground.generation;local from=root.Position
   task.spawn(function()
    local path
-   local ok,err=pcall(function()path=service:CreatePath({AgentRadius=2,AgentHeight=5,AgentCanJump=true,AgentCanClimb=true,WaypointSpacing=4});path:ComputeAsync(from,goal)end)
+   local function compute(destination)
+    local candidate=service:CreatePath({AgentRadius=2,AgentHeight=5,AgentCanJump=true,AgentCanClimb=true,WaypointSpacing=4})
+    local ok=pcall(function()candidate:ComputeAsync(from,destination)end)
+    if ok and candidate.Status==Enum.PathStatus.Success then return candidate end
+    candidate:Destroy()
+   end
+   local ok,err=pcall(function()
+    if not ground.localRouting or(goal-from).Magnitude<30 then path=compute(goal)end
+    if path then ground.localRouting=false;return end
+    -- El mapa puede tener regiones de navegacion desconectadas o sin cargar.
+    -- Los tramos cortos siguen usando rutas normales y conservan las colisiones.
+    local delta=Vector3.new(goal.X-from.X,0,goal.Z-from.Z)
+    if delta.Magnitude<1 then return end
+    local direction=delta.Unit
+    local params=RaycastParams.new();params.FilterType=Enum.RaycastFilterType.Exclude;params.FilterDescendantsInstances={player.Character};params.RespectCanCollide=true;params.IgnoreWater=true
+    for _,length in ipairs({24,12})do
+     for _,angle in ipairs({0,35,-35,70,-70})do
+      local radians=math.rad(angle)
+      local step=Vector3.new(direction.X*math.cos(radians)-direction.Z*math.sin(radians),0,direction.X*math.sin(radians)+direction.Z*math.cos(radians))*math.min(length,delta.Magnitude)
+      local endpoint=from+step
+      local floor=workspace:Raycast(endpoint+Vector3.new(0,8,0),Vector3.new(0,-24,0),params)
+      if floor and math.abs(floor.Position.Y-(from.Y-3))<=7 then
+       path=compute(floor.Position+Vector3.new(0,3,0))
+       if path then ground.localRouting=true;return end
+      end
+     end
+    end
+   end)
    if not alive or cfg.gameplayMode~='Legit'or not running or generation~=ground.generation then if path then path:Destroy()end;return end
    ground.computing=false
-   if not ok or not path or path.Status~=Enum.PathStatus.Success then
+   if not ok or not path then
     if path then path:Destroy()end;ground.repath=true;ground.status=ok and'No walkable path; retrying'or('Path error: '..tostring(err));return
    end
-   ground.path=path;ground.points=path:GetWaypoints();ground.index=math.min(2,#ground.points);ground.status='Running'
+   ground.path=path;ground.points=path:GetWaypoints();ground.index=math.min(2,#ground.points);ground.status=ground.localRouting and'Running local walking route'or'Running'
    ground.blocked=path.Blocked:Connect(function(index)if index>=ground.index then ground.repath=true end end)
   end)
  end
@@ -1631,10 +1658,10 @@ function api.setGameplayMode(value)
  if value=='Legit'then cfg.autoSkills=true end
  save();paint()
 end
-function api.getNavigationState()local _,h=character();return {gameplayMode=cfg.gameplayMode,status=route.ground.status,phase=route.ground.phase,aimAttemptAccuracy=.9,keys=table.clone(route.ground.keys or{}),index=route.ground.index,waypoints=route.ground.points and #route.ground.points or 0,hasFlightForce=route.velocity~=nil,holdingForward=route.ground.forward==true,walkSpeed=h and h.WalkSpeed,computing=route.ground.computing}end
+function api.getNavigationState()local _,h=character();return {revision=api.revision,segmented=route.ground.localRouting==true,gameplayMode=cfg.gameplayMode,status=route.ground.status,phase=route.ground.phase,aimAttemptAccuracy=.9,keys=table.clone(route.ground.keys or{}),index=route.ground.index,waypoints=route.ground.points and #route.ground.points or 0,hasFlightForce=route.velocity~=nil,holdingForward=route.ground.forward==true,walkSpeed=h and h.WalkSpeed,computing=route.ground.computing}end
 function api.getAutoChakraState()return {enabled=cfg.autoChakra,current=state.player.chakra(),maximum=state.player.chakra_max(),status=chakraStatus,restarts=autoCharge.restarts}end
 function api.setAutoChakra(value)cfg.autoChakra=value==true;if not cfg.autoChakra then releaseAutoCharge();autoCharge.lastValue=nil;autoCharge.retryAfter=0 end;chakraStatus=cfg.autoChakra and'Ready'or'OFF';save();paint()end
-function api.getState()return {gameplayMode=cfg.gameplayMode,combatDistance=cfg.legitDistance,navigation=route.ground.status,autoSusanoo=running and mode=='tony',antiAfk=alive and antiAfk.enabled,airSkills=cfg.airSkills,travelModes=travelModes.message,modeBar=state.mode(),autoRank=running and mode=='rank',rankGoal=rankGoal,autoLevel=cfg.autoLevel,hideKey=cfg.hideKey,mode=mode,bossEnabled=running and mode=='boss',bossSelection=table.clone(cfg.bossSelection),bossTarget=bossTarget and bossTarget.Name,autoChakra=cfg.autoChakra,chakraStatus=chakraStatus,chakra=state.player.chakra(),chakraMax=state.player.chakra_max(),rank=cfg.rank,enabled=running,message=message,quest=state.quest(),destination=route.goal and tostring(route.goal),travelSpeed=cfg.gameplayMode=='Legit'and(route.ground.speed or 0)or route.speed,corrections=route.corrections,hoverHeight=cfg.distance,weaponSlot=cfg.weaponSlot,following=route.follow~=nil}end
+function api.getState()return {revision=api.revision,gameplayMode=cfg.gameplayMode,combatDistance=cfg.legitDistance,navigation=route.ground.status,autoSusanoo=running and mode=='tony',antiAfk=alive and antiAfk.enabled,airSkills=cfg.airSkills,travelModes=travelModes.message,modeBar=state.mode(),autoRank=running and mode=='rank',rankGoal=rankGoal,autoLevel=cfg.autoLevel,hideKey=cfg.hideKey,mode=mode,bossEnabled=running and mode=='boss',bossSelection=table.clone(cfg.bossSelection),bossTarget=bossTarget and bossTarget.Name,autoChakra=cfg.autoChakra,chakraStatus=chakraStatus,chakra=state.player.chakra(),chakraMax=state.player.chakra_max(),rank=cfg.rank,enabled=running,message=message,quest=state.quest(),destination=route.goal and tostring(route.goal),travelSpeed=cfg.gameplayMode=='Legit'and(route.ground.speed or 0)or route.speed,corrections=route.corrections,hoverHeight=cfg.distance,weaponSlot=cfg.weaponSlot,following=route.follow~=nil}end
 function api.destroy()
  alive=false;running=false;route.ground.destroy();for _,list in pairs(travelModes.levels)do for _,record in ipairs(list)do record.connection:Disconnect()end end;tony.release();perfect.release();pcall(releaseAutoCharge);manualAim.target=nil;if combat.attack==manualAim.attack then combat.attack=manualAim.originalAttack end;pvp.enabled=false;if aim.point==silentAimPoint then aim.point=originalAimPoint end;for _,connection in ipairs(pvpListConnections)do connection:Disconnect()end;if state.skill_gate==airSkillGate then state.skill_gate=originalSkillGate end;releaseModeCharge();stopMove();for _,connection in ipairs(connections)do connection:Disconnect()end
  for _,tween in ipairs(visualTweens)do tween:Cancel()end
