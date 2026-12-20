@@ -1,4 +1,4 @@
--- ZoK | Shinobi Origins | r02
+-- ZoK | Shinobi Origins | r03
 local Players=game:GetService('Players')
 local RS=game:GetService('ReplicatedStorage')
 local Tags=game:GetService('CollectionService')
@@ -40,7 +40,7 @@ local aim=requireGame(client.aim)
 local abilities=requireGame(RS.shared.config.abilities)
 local kuromuRaid=requireGame(RS.shared.config.kuromu)
 local shukakoRaid=requireGame(RS.shared.config.shukako)
-local api={revision='r02'};env.ZoKShinobi=api
+local api={revision='r03'};env.ZoKShinobi=api
 local alive,running=true,false
 local mode='quest'
 local rankRequest
@@ -233,7 +233,11 @@ end))
 manualAim.point=manualTargetPoint;manualAim.attack=manualAttack;manualAim.originalAttack=originalAttack
 end
 local function silentAimPoint(characterModel,ignore,maxDistance,ground)
- if cfg.gameplayMode=='Legit'then return originalAimPoint(characterModel,ignore,maxDistance,ground)end
+ if cfg.gameplayMode=='Legit'then
+  local point=manualAim.legitPoint and manualAim.legitPoint(characterModel,maxDistance,ground)
+  if point then return point end
+  return originalAimPoint(characterModel,ignore,maxDistance,ground)
+ end
  local farmPoint=farmAimPoint(characterModel,maxDistance,ground);if farmPoint then return farmPoint end
  local point=pvpPoint(characterModel,maxDistance,ground)
  if point then pvp.redirects+=1;return point end
@@ -291,26 +295,33 @@ do
  local service=game:GetService('PathfindingService')
  local animate=requireGame(client.animate)
  local inputService=game:GetService('UserInputService')
- local virtualInput=game:GetService('VirtualInputManager')
  local ground={generation=0,index=1,lastCompute=-math.huge,status='Idle',modeButtons={},lastCommand=0,aimAt=0}
  route.ground=ground
+ local function manualControl()
+  if inputService:GetFocusedTextBox()or ground.padInput then return true end
+  for _,name in ipairs({'W','A','S','D','Space'})do if inputService:IsKeyDown(Enum.KeyCode[name])then return true end end
+  if os.clock()<(ground.manualUntil or 0)then return true end
+  if ground.userAction and(state.cast()or state.aiming())then return true end
+  ground.userAction=false;return false
+ end
  local function keys(w,a,s,d)
-  ground.keys=ground.keys or{}
-  for _,name in ipairs({'W','A','S','D'})do
-   local desired=({W=w,A=a,S=s,D=d})[name]==true
-   if ground.keys[name]~=desired then
-    ground.keys[name]=desired
-    local ok,err=pcall(function()virtualInput:SendKeyEvent(desired,Enum.KeyCode[name],false,game)end)
-    if not ok then
-     for _,key in ipairs({'W','A','S','D'})do pcall(function()virtualInput:SendKeyEvent(false,Enum.KeyCode[key],false,game)end);ground.keys[key]=false end
-     ground.forward=false;ground.status='Keyboard input error: '..tostring(err);return
-    end
-   end
-  end
-  ground.forward=ground.keys.W
+  ground.keys={W=w==true,A=a==true,S=s==true,D=d==true};ground.forward=ground.keys.W
  end
  local function walking(value)keys(value,false,false,false)end
- local function halt()keys(false,false,false,false);ground.direction=nil;ground.progressAt=os.clock()end
+ local function halt()
+  keys(false,false,false,false);ground.direction=nil;ground.progressAt=os.clock()
+  if ground.wasDriving and not manualControl()then pcall(function()player:Move(Vector3.zero,false)end)end
+  ground.wasDriving=false
+ end
+ table.insert(connections,inputService.InputBegan:Connect(function(event)
+  local name=event.KeyCode.Name
+  if table.find({'W','A','S','D','Space','E','R','T','G','V','B'},name)or event.UserInputType==Enum.UserInputType.MouseButton1 then
+   ground.manualUntil=os.clock()+.6;ground.userAction=true;ground.manualLast=true;halt()
+  end
+ end))
+ table.insert(connections,inputService.InputChanged:Connect(function(event)
+  if event.KeyCode==Enum.KeyCode.Thumbstick1 then ground.padInput=event.Position.Magnitude>.15 end
+ end))
  local function flatDistance(a,b)local delta=a-b;return Vector3.new(delta.X,0,delta.Z).Magnitude end
  local function clearPath()
   halt()
@@ -347,9 +358,10 @@ do
   ground.side=math.random()<.5 and'A'or'D'
  end
  local function safeStep(root,key)
-  local camera=workspace.CurrentCamera;local view=camera and camera.CFrame or root.CFrame
-  local forward=Vector3.new(view.LookVector.X,0,view.LookVector.Z)
-  local right=Vector3.new(view.RightVector.X,0,view.RightVector.Z)
+  local delta=route.follow and(route.follow.Position-root.Position)or ground.direction or root.CFrame.LookVector
+  local forward=Vector3.new(delta.X,0,delta.Z)
+  if forward.Magnitude<.1 then return false end
+  forward=forward.Unit;local right=Vector3.new(-forward.Z,0,forward.X)
   local direction=key=='S'and-forward or(key=='A'and-right or right)
   if direction.Magnitude<.1 then return false end
   direction=direction.Unit*3
@@ -431,11 +443,10 @@ do
    ground.blocked=path.Blocked:Connect(function(index)if index>=ground.index then ground.repath=true end end)
   end)
  end
- local function aimAtEnemy(force)
-  if cfg.gameplayMode~='Legit'or not running or not route.follow or(not force and os.clock()-ground.aimAt<.08)then return end
-  local _,h,root=character();if not root or not h or h.Health<=0 or not visibleRange(root,35)or(ground.phase=='approach'and not force)then return end
-  local camera=workspace.CurrentCamera;if not camera then return end
-  ground.aimAt=os.clock()
+ local function aimPoint(maxDistance,onGround)
+  if cfg.gameplayMode~='Legit'or not running or not route.follow or manualControl()then return end
+  if ground.phase~='skills'and not state.cast()and not state.aiming()then return end
+  local _,h,root=character();if not root or not h or h.Health<=0 or not visibleRange(root,math.min(35,type(maxDistance)=='number'and maxDistance or 35))then return end
   local point=route.follow.Position
   if os.clock()<(ground.shotUntil or 0)then
    local velocity=route.follow.AssemblyLinearVelocity
@@ -443,11 +454,13 @@ do
    if lead.Magnitude>1.25 then lead=lead.Unit*1.25 end
    point=point+lead+(ground.shotOffset or Vector3.zero)
   end
-  if(point-camera.CFrame.Position).Magnitude>.1 then camera.CFrame=CFrame.lookAt(camera.CFrame.Position,point)end
-  -- Apunta con la camara y el cursor reales; aim.point conserva la funcion original.
-  local screen,onScreen=camera:WorldToViewportPoint(point)
-  if onScreen and not inputService:GetFocusedTextBox()then pcall(function()virtualInput:SendMouseMoveEvent(screen.X,screen.Y,game)end)end
+  if onGround then
+   local params=RaycastParams.new();params.FilterType=Enum.RaycastFilterType.Exclude;params.FilterDescendantsInstances={player.Character,route.follow.Parent};params.RespectCanCollide=true;params.IgnoreWater=true
+   local hit=workspace:Raycast(point+Vector3.new(0,2,0),Vector3.new(0,-40,0),params);if not hit then return end;point=hit.Position
+  end
+  if(point-root.Position).Magnitude<=(type(maxDistance)=='number'and maxDistance or 35)then return point end
  end
+ local function aimAtEnemy()return aimPoint(35,false)end
  local function prepareSkill()
   ground.shotUntil=os.clock()+2
   ground.shotAccurate=math.random()<.9
@@ -464,7 +477,8 @@ do
    if not health or health.Health<=0 then reset();return end
    route.goal=combatGoal(route.follow,root)
   end
-  if inputService:GetFocusedTextBox()then halt();ground.status='Waiting for text input';return end
+  if manualControl()then halt();ground.manualLast=true;ground.status='Player control';return end
+  if ground.manualLast then ground.manualLast=false;ground.repath=true;ground.lastPosition=nil end
   if state.cast()or state.aiming()or chakra.charging()then halt();ground.status='Native combat action';return end
   if route.follow and combatStep(root)then aimAtEnemy();return end
   if not route.follow and flatDistance(root.Position,route.goal)<=2 and math.abs(root.Position.Y-route.goal.Y)<6 then halt();ground.status='Arrived';return end
@@ -487,19 +501,26 @@ do
   ground.direction=direction.Magnitude>.1 and direction.Unit or nil
   walking(ground.direction~=nil)
  end
- ground.reset=reset;ground.advance=advanceGround;ground.combatGoal=combatGoal;ground.inCombat=inCombat;ground.aim=aimAtEnemy;ground.halt=halt;ground.setEnemy=setEnemy;ground.skillRange=function(root)return visibleRange(root,35)end;ground.prepareSkill=prepareSkill
+ ground.reset=reset;ground.advance=advanceGround;ground.combatGoal=combatGoal;ground.inCombat=inCombat;ground.aim=aimAtEnemy;ground.halt=halt;ground.setEnemy=setEnemy;ground.skillRange=function(root)return visibleRange(root,35)end;ground.prepareSkill=prepareSkill;ground.manual=manualControl
+ manualAim.legitPoint=function(model,maxDistance,onGround)if model==player.Character then return aimPoint(maxDistance,onGround)end end
  local renderKey='ZoKLegitNavigation-'..player.UserId
- ground.destroy=function()reset();RunService:UnbindFromRenderStep(renderKey)end
- RunService:BindToRenderStep(renderKey,Enum.RenderPriority.Camera.Value+1,function()
-  if not alive or cfg.gameplayMode~='Legit'or not running or player:GetAttribute('suzanu_game')~=nil or inputService:GetFocusedTextBox()then halt();return end
+ ground.destroy=function()reset();manualAim.legitPoint=nil;RunService:UnbindFromRenderStep(renderKey)end
+ -- Usa el mismo vector de movimiento que el control normal, sin simular teclas ni girar la camara.
+ RunService:BindToRenderStep(renderKey,Enum.RenderPriority.Input.Value+2,function()
+  if not alive or cfg.gameplayMode~='Legit'or not running or player:GetAttribute('suzanu_game')~=nil then halt();return end
+  if manualControl()then ground.manualLast=true;ground.wasDriving=false;keys(false,false,false,false);ground.status='Player control';return end
   local ok,err=pcall(function()
-   if ground.direction and ground.forward then
-    local camera=workspace.CurrentCamera
-    if camera then camera.CFrame=CFrame.lookAt(camera.CFrame.Position,camera.CFrame.Position+ground.direction)end
-   end
-   aimAtEnemy()
+   local _,h,root=character();if not root or not h or h.Health<=0 then halt();return end
+   local direction=ground.direction
+   if not direction and route.follow then local delta=route.follow.Position-root.Position;direction=Vector3.new(delta.X,0,delta.Z)end
+   local held=ground.keys or{}
+   if direction and direction.Magnitude>.01 and(held.W or held.A or held.S or held.D)then
+    local forward=direction.Unit;local right=Vector3.new(-forward.Z,0,forward.X)
+    local vector=forward*((held.W and 1 or 0)-(held.S and 1 or 0))+right*((held.D and 1 or 0)-(held.A and 1 or 0))
+    ground.wasDriving=true;player:Move(vector.Magnitude>1 and vector.Unit or vector,false)
+   elseif ground.wasDriving then player:Move(Vector3.zero,false);ground.wasDriving=false end
   end)
-  if not ok then halt();ground.status='Navigation input error: '..tostring(err)end
+  if not ok then halt();ground.status='Navigation control error: '..tostring(err)end
  end)
 end
 local function stopMove()
@@ -511,7 +532,7 @@ local function stopMove()
  table.clear(route.collisions)
  if route.humanoid and route.humanoid.Parent then route.humanoid.AutoRotate=route.autoRotate end
  route.humanoid=nil
- local _,h,r=character();if h and r then h:MoveTo(r.Position)end
+ local _,h,r=character();if h and r and(cfg.gameplayMode=='Illegal'or not route.ground.manual())then h:MoveTo(r.Position)end
  if cfg.gameplayMode=='Illegal'and h and r then r.AssemblyLinearVelocity=Vector3.zero;r.AssemblyAngularVelocity=Vector3.zero
   local look=r.CFrame.LookVector;local flat=Vector3.new(look.X,0,look.Z);if flat.Magnitude>.1 then r.CFrame=CFrame.lookAt(r.Position,r.Position+flat)end
  end
@@ -654,6 +675,7 @@ local function maximumForms()
  return modeLevel,beastLevel,selected,family
 end
 local function updateTravelModes()
+ if cfg.gameplayMode=='Legit'and route.ground.manual()then releaseModeCharge();travelModes.message='Player control';return end
  -- Tony controla los 2 tomoe requeridos fuera de la caza, sin competir con las formas de viaje.
  if mode=='tony'and state.quest().id==''and player:GetAttribute('suzanu_fight')~=true then releaseModeCharge();return end
  if not alive or not running or not route.goal then releaseModeCharge();return end
@@ -836,6 +858,7 @@ end
 local function attackSelected()
  if cfg.gameplayMode=='Legit'then
   local _,_,root=character();local ground=route.ground
+  if ground.manual()then return 'Player control'end
   if not root then return 'Waiting for character'end
   if ground.phase=='skills'and ground.skillRange(root)then
    ground.aim();if tryAutoSkill()then return skillCycle.message end;return 'Waiting for a ready skill'
@@ -1658,7 +1681,7 @@ function api.setGameplayMode(value)
  if value=='Legit'then cfg.autoSkills=true end
  save();paint()
 end
-function api.getNavigationState()local _,h=character();return {revision=api.revision,segmented=route.ground.localRouting==true,gameplayMode=cfg.gameplayMode,status=route.ground.status,phase=route.ground.phase,aimAttemptAccuracy=.9,keys=table.clone(route.ground.keys or{}),index=route.ground.index,waypoints=route.ground.points and #route.ground.points or 0,hasFlightForce=route.velocity~=nil,holdingForward=route.ground.forward==true,walkSpeed=h and h.WalkSpeed,computing=route.ground.computing}end
+function api.getNavigationState()local _,h=character();return {revision=api.revision,manualControl=route.ground.manual(),cameraControlled=false,inputMethod='native movement vector',segmented=route.ground.localRouting==true,gameplayMode=cfg.gameplayMode,status=route.ground.status,phase=route.ground.phase,aimAttemptAccuracy=.9,keys=table.clone(route.ground.keys or{}),index=route.ground.index,waypoints=route.ground.points and #route.ground.points or 0,hasFlightForce=route.velocity~=nil,holdingForward=route.ground.forward==true,walkSpeed=h and h.WalkSpeed,computing=route.ground.computing}end
 function api.getAutoChakraState()return {enabled=cfg.autoChakra,current=state.player.chakra(),maximum=state.player.chakra_max(),status=chakraStatus,restarts=autoCharge.restarts}end
 function api.setAutoChakra(value)cfg.autoChakra=value==true;if not cfg.autoChakra then releaseAutoCharge();autoCharge.lastValue=nil;autoCharge.retryAfter=0 end;chakraStatus=cfg.autoChakra and'Ready'or'OFF';save();paint()end
 function api.getState()return {revision=api.revision,gameplayMode=cfg.gameplayMode,combatDistance=cfg.legitDistance,navigation=route.ground.status,autoSusanoo=running and mode=='tony',antiAfk=alive and antiAfk.enabled,airSkills=cfg.airSkills,travelModes=travelModes.message,modeBar=state.mode(),autoRank=running and mode=='rank',rankGoal=rankGoal,autoLevel=cfg.autoLevel,hideKey=cfg.hideKey,mode=mode,bossEnabled=running and mode=='boss',bossSelection=table.clone(cfg.bossSelection),bossTarget=bossTarget and bossTarget.Name,autoChakra=cfg.autoChakra,chakraStatus=chakraStatus,chakra=state.player.chakra(),chakraMax=state.player.chakra_max(),rank=cfg.rank,enabled=running,message=message,quest=state.quest(),destination=route.goal and tostring(route.goal),travelSpeed=cfg.gameplayMode=='Legit'and(route.ground.speed or 0)or route.speed,corrections=route.corrections,hoverHeight=cfg.distance,weaponSlot=cfg.weaponSlot,following=route.follow~=nil}end
