@@ -40,7 +40,7 @@ local aim=requireGame(client.aim)
 local abilities=requireGame(RS.shared.config.abilities)
 local kuromuRaid=requireGame(RS.shared.config.kuromu)
 local shukakoRaid=requireGame(RS.shared.config.shukako)
-local api={revision='r25'};env.ZoKShinobi=api
+local api={revision='r26'};env.ZoKShinobi=api
 local alive,running=true,false
 local mode='quest'
 local rankRequest
@@ -1079,12 +1079,14 @@ function skillCycle.offensive(id)
  end
  return damaging(definition)
 end
+-- Solo usa las habilidades equipadas en las teclas seleccionadas.
 function skillCycle.collect(profile)
  local result={};local seen={}
- for _,id in ipairs(profile and profile.learned or{})do
-  local skill=abilities.get(id)
-  if skill and skillCycle.offensive(id)and not seen[id]and not abilities.MODES[id]and not abilities.ITEMS[id]and not abilities.OFF[id]and(abilities.fits(2,id)or abilities.fits(3,id))then
-   seen[id]=true;result[#result+1]=skill
+ local equipped=state.skills()
+ for slot,key in ipairs(abilities.LOADOUT_KEYS)do
+  local skill=equipped[slot]
+  if cfg.skills[key]and skill and not seen[skill.id]and skillCycle.offensive(skill.id)then
+   seen[skill.id]=true;result[#result+1]=skill
   end
  end
  return result
@@ -1176,7 +1178,8 @@ local function tryAutoSkill()
   return skillCycle.modeAllowed(skill.id)and now>=(skillCycle.blocked[skill.id]or 0)and not state.held_cooldowns()[skill.id]and now>=(state.cooldowns()[skill.id]or 0)and state.player.chakra()>=state.skill_cost(skill)
  end
  local pending=skillCycle.pending
- if pending and(not ready(pending.skill)or not table.find(profile.learned,pending.skill.id))then
+ local eligible={};for _,skill in ipairs(learned)do eligible[skill.id]=true end
+ if pending and(not ready(pending.skill)or not eligible[pending.skill.id])then
   if eq.rotation and eq.rotation.id==pending.skill.id then eq.rotation=nil end
   skillCycle.pending=nil;pending=nil
  end
@@ -1194,13 +1197,7 @@ local function tryAutoSkill()
  end
  if not pending then skillCycle.message='Waiting for a ready damage skill';return false end
  local skill=pending.skill
- if not state.find_skill(skill.id)then
-  eq.rotate(skill);skillCycle.message=eq.message
-  if now-pending.at>3 then skillCycle.blocked[skill.id]=now+3;skillCycle.pending=nil;eq.rotation=nil end
-  return false
- end
- -- La confirmacion de equipo no cambia el turno pendiente ni inicia otro cambio de slot.
- if eq.rotation and eq.rotation.id==skill.id then eq.rotation=nil end
+ if not state.find_skill(skill.id)then skillCycle.pending=nil;return false end
  if combat.locked()then skillCycle.message='Waiting for melee recovery';return false end
  if cfg.gameplayMode=='Legit'then route.ground.prepareSkill()end
  if now<(pending.retryAt or 0)then return false end
@@ -2099,7 +2096,7 @@ function api.getEquipmentPresetState()
  return {selected=cfg.equipmentSlot,filled=filled,message=skillCycle.equipment.message,applying=skillCycle.equipment.target~=nil,backup=cfg.farmEquipment~=nil}
 end
 function api.setAutoSkills(value)cfg.autoSkills=value==true;skillCycle.message=cfg.autoSkills and'Ready'or'OFF';save();paint()end
-function api.setSkillSelected(key,value)assert(table.find(skillKeys,key),'Unknown skill key');cfg.skills[key]=value==true;save();paint()end
+function api.setSkillSelected(key,value)assert(table.find(skillKeys,key),'Unknown skill key');cfg.skills[key]=value==true;skillCycle.pending=nil;save();paint()end
 function api.getAutoSkillsState()return {enabled=cfg.autoSkills,selected=table.clone(cfg.skills),message=skillCycle.message,pending=skillCycle.pending and skillCycle.pending.skill.id,attempts=skillCycle.casts,available=skillCycle.count,attemptHistory=table.clone(skillCycle.history),holding=skillCycle.hold.valid()and skillCycle.hold.id or nil}end
 function api.setPvPTarget(userId)
  assert(type(userId)=='number'and userId>0 and userId==math.floor(userId),'Invalid UserId')
@@ -2388,7 +2385,11 @@ local skillPage=pages['Farm Options']
 skillsToggle=build('TextButton',skillPage,{Text='',Position=UDim2.fromOffset(18,51),Size=UDim2.new(1,-36,0,38),BackgroundColor3=Color3.fromRGB(103,61,153),TextColor3=Color3.fromRGB(235,230,245),Font=Enum.Font.GothamBold,TextSize=14,BorderSizePixel=0})
 build('UICorner',skillsToggle,{CornerRadius=UDim.new(0,6)})
 table.insert(connections,skillsToggle.Activated:Connect(function()api.setAutoSkills(not cfg.autoSkills)end))
-build('TextLabel',skillPage,{Text='Damage skills only',Position=UDim2.fromOffset(18,112),Size=UDim2.new(1,-36,0,38),BackgroundTransparency=1,TextColor3=Color3.fromRGB(215,200,235),Font=Enum.Font.GothamBold,TextSize=14})
+for i,key in ipairs(skillKeys)do
+ local button=build('TextButton',skillPage,{Text=key=='RMB+E'and'RMB + E'or key,Position=UDim2.fromOffset(18+((i-1)%4)*115,112+math.floor((i-1)/4)*46),Size=UDim2.fromOffset(108,37),BackgroundColor3=Color3.fromRGB(49,40,65),TextColor3=Color3.fromRGB(235,230,245),Font=Enum.Font.GothamBold,TextSize=14,BorderSizePixel=0})
+ build('UICorner',button,{CornerRadius=UDim.new(0,6)});skillButtons[key]=button
+ table.insert(connections,button.Activated:Connect(function()api.setSkillSelected(key,not cfg.skills[key])end))
+end
 skillsHint=build('TextLabel',skillPage,{Text='',Position=UDim2.fromOffset(18,219),Size=UDim2.new(1,-36,0,52),BackgroundTransparency=1,TextColor3=Color3.fromRGB(195,180,215),Font=Enum.Font.Gotham,TextSize=12,TextWrapped=true,TextXAlignment=Enum.TextXAlignment.Left})
 manualAimToggle=build('TextButton',skillPage,{Text='',Position=UDim2.fromOffset(18,535),Size=UDim2.fromOffset(223,38),BackgroundColor3=Color3.fromRGB(103,61,153),TextColor3=Color3.fromRGB(235,230,245),Font=Enum.Font.GothamBold,TextSize=14,BorderSizePixel=0})
 build('UICorner',manualAimToggle,{CornerRadius=UDim.new(0,6)})
