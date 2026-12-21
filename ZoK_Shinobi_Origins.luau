@@ -1,4 +1,4 @@
--- ZoK | Shinobi Origins | r28
+-- ZoK | Shinobi Origins | r29
 local Players=game:GetService('Players')
 local RS=game:GetService('ReplicatedStorage')
 local Tags=game:GetService('CollectionService')
@@ -40,7 +40,7 @@ local aim=requireGame(client.aim)
 local abilities=requireGame(RS.shared.config.abilities)
 local kuromuRaid=requireGame(RS.shared.config.kuromu)
 local shukakoRaid=requireGame(RS.shared.config.shukako)
-local api={revision='r28'};env.ZoKShinobi=api
+local api={revision='r29'};env.ZoKShinobi=api
 api.titleTracker={config=requireGame(RS.shared.config.titles),rows={}}
 local alive,running=true,false
 local mode='quest'
@@ -2003,6 +2003,11 @@ do
  end
 end
 -- El orden, los requisitos y los desbloqueos proceden de la lista y estado originales.
+function api.titleTracker.requirement(definition)
+ local identity=getthreadidentity();setthreadidentity(2)
+ local ok,text=pcall(api.titleTracker.config.need_text,definition)
+ setthreadidentity(identity);assert(ok,text);return text
+end
 function api.titleTracker.snapshot()
  local data=state.titles();local rows={};local unlocked=0
  for _,category in ipairs(api.titleTracker.config.CATEGORIES)do
@@ -2014,7 +2019,7 @@ function api.titleTracker.snapshot()
    local soon=api.titleTracker.config.soon(definition)
    if soon then current=nil end
    if owned then unlocked+=1 end
-   rows[#rows+1]={id=definition.id,name=definition.name,category=category.id,requirement=api.titleTracker.config.need_text(definition),unlocked=owned,current=current,goal=definition.count,soon=soon,equipped=table.find(data.slots or{},definition.id)~=nil,shown=data.shown==definition.id}
+   rows[#rows+1]={id=definition.id,name=definition.name,category=category.id,requirement=api.titleTracker.requirement(definition),unlocked=owned,current=current,goal=definition.count,soon=soon,equipped=table.find(data.slots or{},definition.id)~=nil,shown=data.shown==definition.id}
   end end
  end
  return {unlocked=unlocked,total=#rows,rows=rows}
@@ -2430,7 +2435,7 @@ end
    end
    local name=label('TitleName',definition.name,14,1,color);name.Font=Enum.Font.GothamBold
    local status=label('Status','',11,2,Color3.fromRGB(205,194,220))
-   label('Requirement',api.titleTracker.config.need_text(definition),12,3,Color3.fromRGB(225,221,232))
+   label('Requirement',api.titleTracker.requirement(definition),12,3,Color3.fromRGB(225,221,232))
    local progress=label('Progress','',11,4,Color3.fromRGB(185,175,200))
    local track=build('Frame',row,{Name='ProgressTrack',LayoutOrder=5,Size=UDim2.new(1,0,0,4),BackgroundColor3=Color3.fromRGB(50,45,60),BorderSizePixel=0})
    local fill=build('Frame',track,{Name='Fill',Size=UDim2.fromScale(0,1),BackgroundColor3=color,BorderSizePixel=0})
