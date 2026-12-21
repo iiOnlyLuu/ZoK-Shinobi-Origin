@@ -1,4 +1,4 @@
--- ZoK | Shinobi Origins | r22
+-- ZoK | Shinobi Origins | r23
 local Players=game:GetService('Players')
 local RS=game:GetService('ReplicatedStorage')
 local Tags=game:GetService('CollectionService')
@@ -40,7 +40,7 @@ local aim=requireGame(client.aim)
 local abilities=requireGame(RS.shared.config.abilities)
 local kuromuRaid=requireGame(RS.shared.config.kuromu)
 local shukakoRaid=requireGame(RS.shared.config.shukako)
-local api={revision='r22'};env.ZoKShinobi=api
+local api={revision='r23'};env.ZoKShinobi=api
 local alive,running=true,false
 local mode='quest'
 local rankRequest
@@ -2035,7 +2035,7 @@ local function paint()
  if autoLevelButton then autoLevelButton.Text=cfg.autoLevel and'Auto Level: ON'or'Auto Level: OFF'end
  if keyButton then keyButton.Text=capturingKey and'Press a key · Esc to cancel'or('Hide / Show: '..cfg.hideKey)end
  if distanceLabel then
-  distanceLabel.Text=cfg.gameplayMode=='Legit'and('Combat distance: '..cfg.legitDistance..' studs')or('Distance above target: '..cfg.distance..' studs')
+  distanceLabel.Text=cfg.gameplayMode=='Legit'and('Combat distance: '..cfg.legitDistance..' studs')or((cfg.autoSkills and'Distance from target: 'or'Distance above target: ')..cfg.distance..' studs')
   local fraction=cfg.gameplayMode=='Legit'and(cfg.legitDistance-3)/3 or(cfg.distance-3)/22
   sliderFill.Size=UDim2.new(fraction,0,1,0);sliderKnob.Position=UDim2.new(fraction,-7,.5,-7)
  end
