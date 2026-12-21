@@ -1,4 +1,4 @@
--- ZoK | Shinobi Origins | r04
+-- ZoK | Shinobi Origins | r05
 local Players=game:GetService('Players')
 local RS=game:GetService('ReplicatedStorage')
 local Tags=game:GetService('CollectionService')
@@ -40,7 +40,7 @@ local aim=requireGame(client.aim)
 local abilities=requireGame(RS.shared.config.abilities)
 local kuromuRaid=requireGame(RS.shared.config.kuromu)
 local shukakoRaid=requireGame(RS.shared.config.shukako)
-local api={revision='r04'};env.ZoKShinobi=api
+local api={revision='r05'};env.ZoKShinobi=api
 local alive,running=true,false
 local mode='quest'
 local rankRequest
@@ -834,27 +834,83 @@ local function farmCombatCall(callback)
  if not ok then error(result,0)end
  return result
 end
-local skillCycle={index=0,last=0,message='OFF',casts=0}
+-- Rotacion de tecnicas aprendidas: confirma el equipo antes de lanzar y restaura al parar.
+local skillCycle={index=0,last=0,message='OFF',casts=0,original={},assigned={},blocked={},count=0,history={}}
+function skillCycle.collect(profile)
+ local result={};local seen={}
+ for _,id in ipairs(profile and profile.learned or{})do
+  local skill=abilities.get(id)
+  if skill and not seen[id]and not abilities.MODES[id]and not abilities.ITEMS[id]and not abilities.OFF[id]and(abilities.fits(2,id)or abilities.fits(3,id))then
+   seen[id]=true;result[#result+1]=skill
+  end
+ end
+ return result
+end
+function skillCycle.restore()
+ local profile=state.profile();if not profile then return end
+ for slot,id in pairs(skillCycle.original)do
+  local current=profile.loadout[slot]
+  if current==skillCycle.assigned[slot]or(skillCycle.pending and skillCycle.pending.slot==slot)then
+   pcall(network.loadout_set.Fire,{slot=slot,ability=id})
+  end
+ end
+ skillCycle.original={};skillCycle.assigned={};skillCycle.pending=nil
+end
+function skillCycle.ready(skill,now)
+ return not state.held_cooldowns()[skill.id]and now>=(state.cooldowns()[skill.id]or 0)and now>=(skillCycle.blocked[skill.id]or 0)and state.player.chakra()>=state.skill_cost(skill)
+end
 local function tryAutoSkill()
  if not cfg.autoSkills then skillCycle.message='OFF';return false end
  if cfg.gameplayMode=='Legit'and route.ground.phase~='skills'then return false end
  if not running or not farmAimTarget or not route.follow then skillCycle.message='Waiting for target';return false end
- if os.clock()-skillCycle.last<.15 or state.cast()or state.aiming()or chakra.charging()or travelModes.pending then return false end
- local slots=state.skills();local cooldowns=state.cooldowns();local held=state.held_cooldowns()
- for _=1,#skillKeys do
-  skillCycle.index=skillCycle.index%#skillKeys+1;local key=skillKeys[skillCycle.index]
-  if cfg.skills[key]then
-   local slot=table.find(abilities.LOADOUT_KEYS,key);local skill=slot and slots[slot]
-   if skill and not held[skill.id]and os.clock()>=(cooldowns[skill.id]or 0)and state.player.chakra()>=state.skill_cost(skill)then
-    skillCycle.last=os.clock()
-    if cfg.gameplayMode=='Legit'then route.ground.prepareSkill()end
-    local accepted=farmCombatCall(function()return state.use_skill(skill.id)end)
-    if accepted then skillCycle.casts+=1;skillCycle.message='Casting '..key..' · '..skill.id;return true end
+ local now=os.clock()
+ if now-skillCycle.last<.15 or state.cast()or state.aiming()or chakra.charging()or travelModes.pending then return false end
+ local profile=state.profile();if not profile then return false end
+ local learned=skillCycle.collect(profile);skillCycle.count=#learned
+ local selected
+ local pending=skillCycle.pending
+ if pending then
+  if profile.loadout[pending.slot]==pending.id then
+   selected=state.find_skill(pending.id);skillCycle.pending=nil
+  elseif now-pending.at>=3 then
+   skillCycle.blocked[pending.id]=now+15;skillCycle.pending=nil
+   skillCycle.message='Equip unavailable · '..pending.id
+  else skillCycle.message='Equipping '..pending.id;return false end
+ end
+ if not selected then
+  for _=1,#learned do
+   skillCycle.index=skillCycle.index%#learned+1
+   local candidate=learned[skillCycle.index]
+   if skillCycle.ready(candidate,now)then
+    selected=state.find_skill(candidate.id)
+    if not selected then
+     local slot=abilities.fits(2,candidate.id)and 2 or 3
+     if skillCycle.original[slot]==nil or(profile.loadout[slot]~=skillCycle.assigned[slot]and not skillCycle.pending)then skillCycle.original[slot]=profile.loadout[slot]or''end
+     skillCycle.assigned[slot]=candidate.id
+     skillCycle.pending={id=candidate.id,slot=slot,at=now}
+     local ok=pcall(network.loadout_set.Fire,{slot=slot,ability=candidate.id})
+     if not ok then skillCycle.pending=nil;skillCycle.blocked[candidate.id]=now+15 end
+     skillCycle.message='Equipping '..candidate.id;return false
+    end
+    break
    end
   end
  end
- skillCycle.message='Waiting for a ready equipped skill';return false
+ if selected and skillCycle.ready(selected,now)then
+  skillCycle.last=now
+  if cfg.gameplayMode=='Legit'then route.ground.prepareSkill()end
+  local accepted=farmCombatCall(function()return state.use_skill(selected.id)end)
+  if accepted then
+   skillCycle.casts+=1;skillCycle.history[selected.id]=(skillCycle.history[selected.id]or 0)+1
+   skillCycle.message='Casting '..selected.id;return true
+  end
+  skillCycle.blocked[selected.id]=now+2
+ end
+ skillCycle.message='All unlocked · '..#learned..' skills';return false
 end
+table.insert(connections,RunService.Heartbeat:Connect(function()
+ if not running or not cfg.autoSkills then skillCycle.restore()end
+end))
 local function attackSelected()
  if cfg.gameplayMode=='Legit'then
   local _,_,root=character();local ground=route.ground
@@ -1611,9 +1667,9 @@ function api.getESPState()
 end
 function api.setManualAim(value)cfg.manualAim=value==true;if not cfg.manualAim then manualAim.target=nil;manualAim.faceUntil=0 end;save();paint()end
 function api.getManualAimState()return {enabled=cfg.manualAim,target=manualAim.target and manualAim.target.Name,redirects=manualAim.redirects,bossRange=100}end
-function api.setAutoSkills(value)cfg.autoSkills=value==true;skillCycle.message=cfg.autoSkills and'Ready'or'OFF';save();paint()end
+function api.setAutoSkills(value)cfg.autoSkills=value==true;if not cfg.autoSkills then skillCycle.restore()end;skillCycle.message=cfg.autoSkills and'Ready'or'OFF';save();paint()end
 function api.setSkillSelected(key,value)assert(table.find(skillKeys,key),'Unknown skill key');cfg.skills[key]=value==true;save();paint()end
-function api.getAutoSkillsState()return {enabled=cfg.autoSkills,selected=table.clone(cfg.skills),message=skillCycle.message,casts=skillCycle.casts}end
+function api.getAutoSkillsState()return {enabled=cfg.autoSkills,selected=table.clone(cfg.skills),message=skillCycle.message,casts=skillCycle.casts,unlocked=skillCycle.count,history=table.clone(skillCycle.history),pending=skillCycle.pending and skillCycle.pending.id}end
 function api.setPvPTarget(userId)
  assert(type(userId)=='number'and userId>0 and userId==math.floor(userId),'Invalid UserId')
  assert(userId~=player.UserId,'Choose another player')
@@ -1705,7 +1761,7 @@ function api.getAutoChakraState()return {enabled=cfg.autoChakra,current=state.pl
 function api.setAutoChakra(value)cfg.autoChakra=value==true;if not cfg.autoChakra then releaseAutoCharge();autoCharge.lastValue=nil;autoCharge.retryAfter=0 end;chakraStatus=cfg.autoChakra and'Ready'or'OFF';save();paint()end
 function api.getState()return {revision=api.revision,gameplayMode=cfg.gameplayMode,combatDistance=cfg.legitDistance,navigation=route.ground.status,autoSusanoo=running and mode=='tony',antiAfk=alive and antiAfk.enabled,airSkills=cfg.airSkills,travelModes=travelModes.message,modeBar=state.mode(),autoRank=running and mode=='rank',rankGoal=rankGoal,autoLevel=cfg.autoLevel,hideKey=cfg.hideKey,mode=mode,bossEnabled=running and mode=='boss',bossSelection=table.clone(cfg.bossSelection),bossTarget=bossTarget and bossTarget.Name,autoChakra=cfg.autoChakra,chakraStatus=chakraStatus,chakra=state.player.chakra(),chakraMax=state.player.chakra_max(),rank=cfg.rank,enabled=running,message=message,quest=state.quest(),destination=route.goal and tostring(route.goal),travelSpeed=cfg.gameplayMode=='Legit'and(route.ground.speed or 0)or route.speed,corrections=route.corrections,hoverHeight=cfg.distance,weaponSlot=cfg.weaponSlot,following=route.follow~=nil}end
 function api.destroy()
- alive=false;running=false;route.ground.destroy();for _,list in pairs(travelModes.levels)do for _,record in ipairs(list)do record.connection:Disconnect()end end;tony.release();perfect.release();pcall(releaseAutoCharge);manualAim.target=nil;if combat.attack==manualAim.attack then combat.attack=manualAim.originalAttack end;pvp.enabled=false;if aim.point==silentAimPoint then aim.point=originalAimPoint end;for _,connection in ipairs(pvpListConnections)do connection:Disconnect()end;if state.skill_gate==airSkillGate then state.skill_gate=originalSkillGate end;releaseModeCharge();stopMove();for _,connection in ipairs(connections)do connection:Disconnect()end
+ alive=false;running=false;skillCycle.restore();route.ground.destroy();for _,list in pairs(travelModes.levels)do for _,record in ipairs(list)do record.connection:Disconnect()end end;tony.release();perfect.release();pcall(releaseAutoCharge);manualAim.target=nil;if combat.attack==manualAim.attack then combat.attack=manualAim.originalAttack end;pvp.enabled=false;if aim.point==silentAimPoint then aim.point=originalAimPoint end;for _,connection in ipairs(pvpListConnections)do connection:Disconnect()end;if state.skill_gate==airSkillGate then state.skill_gate=originalSkillGate end;releaseModeCharge();stopMove();for _,connection in ipairs(connections)do connection:Disconnect()end
  for _,tween in ipairs(visualTweens)do tween:Cancel()end
  espGui:Destroy();table.clear(espRecords);gui:Destroy();if env.ZoKShinobi==api then env.ZoKShinobi=nil end
 end
@@ -1830,11 +1886,7 @@ local skillPage=pages['Farm Options']
 skillsToggle=build('TextButton',skillPage,{Text='',Position=UDim2.fromOffset(18,51),Size=UDim2.new(1,-36,0,38),BackgroundColor3=Color3.fromRGB(103,61,153),TextColor3=Color3.fromRGB(235,230,245),Font=Enum.Font.GothamBold,TextSize=14,BorderSizePixel=0})
 build('UICorner',skillsToggle,{CornerRadius=UDim.new(0,6)})
 table.insert(connections,skillsToggle.Activated:Connect(function()api.setAutoSkills(not cfg.autoSkills)end))
-for i,key in ipairs(skillKeys)do
- local button=build('TextButton',skillPage,{Text=key=='RMB+E'and'RMB + E'or key,Position=UDim2.fromOffset(18+((i-1)%4)*115,112+math.floor((i-1)/4)*46),Size=UDim2.fromOffset(108,37),BackgroundColor3=Color3.fromRGB(34,32,43),TextColor3=Color3.fromRGB(235,230,245),Font=Enum.Font.GothamBold,TextSize=13,BorderSizePixel=0})
- build('UICorner',button,{CornerRadius=UDim.new(0,6)});skillButtons[key]=button
- table.insert(connections,button.Activated:Connect(function()api.setSkillSelected(key,not cfg.skills[key])end))
-end
+build('TextLabel',skillPage,{Text='All unlocked skills',Position=UDim2.fromOffset(18,112),Size=UDim2.new(1,-36,0,38),BackgroundTransparency=1,TextColor3=Color3.fromRGB(215,200,235),Font=Enum.Font.GothamBold,TextSize=14})
 skillsHint=build('TextLabel',skillPage,{Text='',Position=UDim2.fromOffset(18,219),Size=UDim2.new(1,-36,0,52),BackgroundTransparency=1,TextColor3=Color3.fromRGB(195,180,215),Font=Enum.Font.Gotham,TextSize=12,TextWrapped=true,TextXAlignment=Enum.TextXAlignment.Left})
 manualAimToggle=build('TextButton',skillPage,{Text='',Position=UDim2.fromOffset(18,535),Size=UDim2.fromOffset(223,38),BackgroundColor3=Color3.fromRGB(103,61,153),TextColor3=Color3.fromRGB(235,230,245),Font=Enum.Font.GothamBold,TextSize=14,BorderSizePixel=0})
 build('UICorner',manualAimToggle,{CornerRadius=UDim.new(0,6)})
