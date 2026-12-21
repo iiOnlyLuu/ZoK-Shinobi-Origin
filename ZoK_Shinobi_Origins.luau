@@ -1,4 +1,4 @@
--- ZoK | Shinobi Origins | r10
+-- ZoK | Shinobi Origins | r11
 local Players=game:GetService('Players')
 local RS=game:GetService('ReplicatedStorage')
 local Tags=game:GetService('CollectionService')
@@ -40,7 +40,7 @@ local aim=requireGame(client.aim)
 local abilities=requireGame(RS.shared.config.abilities)
 local kuromuRaid=requireGame(RS.shared.config.kuromu)
 local shukakoRaid=requireGame(RS.shared.config.shukako)
-local api={revision='r10'};env.ZoKShinobi=api
+local api={revision='r11'};env.ZoKShinobi=api
 local alive,running=true,false
 local mode='quest'
 local rankRequest
@@ -1584,6 +1584,7 @@ end))
 local gui=Instance.new('ScreenGui');gui.Name='ZoKShinobi';gui.ResetOnSpawn=false;gui.Parent=player:WaitForChild('PlayerGui')
 local function build(class,parent,properties)
  local object=Instance.new(class);for key,value in pairs(properties)do object[key]=value end;if class=='ScrollingFrame'then object.ClipsDescendants=true end;object.Parent=parent
+ if object:IsA('GuiObject')then object.AutoLocalize=false end
  if class=='TextButton'then
   object.AutoButtonColor=false;object.BackgroundTransparency=.12
   local edge=Instance.new('UIStroke');edge.Color=Color3.fromRGB(174,141,220);edge.Transparency=.82;edge.Thickness=1;edge.ApplyStrokeMode=Enum.ApplyStrokeMode.Border;edge.Parent=object
