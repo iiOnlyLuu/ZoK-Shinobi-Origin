@@ -1,4 +1,4 @@
--- ZoK | Shinobi Origins | r23
+-- ZoK | Shinobi Origins | r24
 local Players=game:GetService('Players')
 local RS=game:GetService('ReplicatedStorage')
 local Tags=game:GetService('CollectionService')
@@ -40,12 +40,12 @@ local aim=requireGame(client.aim)
 local abilities=requireGame(RS.shared.config.abilities)
 local kuromuRaid=requireGame(RS.shared.config.kuromu)
 local shukakoRaid=requireGame(RS.shared.config.shukako)
-local api={revision='r23'};env.ZoKShinobi=api
+local api={revision='r24'};env.ZoKShinobi=api
 local alive,running=true,false
 local mode='quest'
 local rankRequest
 local rankGoal
-local cfg={equipmentPresets={},equipmentSlot=1,webhookUrl='',webhookEnabled=false,gameplayMode='Illegal',legitDistance=3.5,modeCEnabled=true,modeCLevel=0,modeZEnabled=true,modeZLevel=0,rank='D',autoChakra=false,bossSelection={},distance=7,weaponSlot=1,hideKey='RightAlt',autoLevel=false,airSkills=true,pvpTarget=0,playerEsp=false,autoStats=false,statsSelection={},autoSkills=false,manualAim=true,autoSusanoo=false,skills={E=true,R=true,T=true,G=true,V=true,B=true,['RMB+E']=true}}
+local cfg={equipmentPresets={},equipmentSlot=1,webhookUrl='',webhookEnabled=false,gameplayMode='Illegal',legitDistance=3.5,modeCEnabled=true,modeCLevel=0,modeZEnabled=true,modeZLevel=0,rank='D',autoChakra=false,bossAutoQuest=true,bossSelection={},distance=7,weaponSlot=1,hideKey='RightAlt',autoLevel=false,airSkills=true,pvpTarget=0,playerEsp=false,autoStats=false,statsSelection={},autoSkills=false,manualAim=true,autoSusanoo=false,skills={E=true,R=true,T=true,G=true,V=true,B=true,['RMB+E']=true}}
 local connections={}
 local visualTweens={}
 -- Anti-AFK siempre activo mientras el Hub siga abierto.
@@ -101,6 +101,7 @@ if persist then pcall(function()
   if validHideKey(saved.hideKey)then cfg.hideKey=saved.hideKey end
   if type(saved.distance)=='number'then cfg.distance=math.clamp(saved.distance,3,25)end
   if saved.weaponSlot==1 or saved.weaponSlot==2 then cfg.weaponSlot=saved.weaponSlot end
+  if type(saved.bossAutoQuest)=='boolean'then cfg.bossAutoQuest=saved.bossAutoQuest end
   if type(saved.bossSelection)=='table'then for _,boss in ipairs(bossCatalog)do if saved.bossSelection[boss.id]==true then cfg.bossSelection[boss.id]=true end end end
  end
 end)end
@@ -1354,13 +1355,13 @@ local function validBoss(object)
  local id=object:GetAttribute('boss')
  if id=='kuromu'and state.profile().level<kuromuRaid.QUEST.level or id=='shukako'and state.profile().level<shukakoRaid.QUEST.level then return false end
  local missions=bossTimers.missions
- if missions and os.clock()<(missions.blocked[id]or 0)and state.quest().id~=id then return false end
+ if cfg.bossAutoQuest and missions and os.clock()<(missions.blocked[id]or 0)and state.quest().id~=id then return false end
  local h=object:FindFirstChildOfClass('Humanoid')
  return cfg.bossSelection[object:GetAttribute('boss')]==true and h~=nil and h.Health>0 and bossRoot(object)~=nil
 end
 local function selectBoss()
  local active=state.quest();local definition=active.id~=''and quests.get(active.id)
- if definition and definition.goal=='boss'then
+ if cfg.bossAutoQuest and definition and definition.goal=='boss'then
   for _,object in ipairs(liveBossModels())do if validBoss(object)and questTargetMatch(definition,object:GetAttribute('boss'))then bossTarget=object;return object end end
  end
  if validBoss(bossTarget)then return bossTarget end
@@ -1562,7 +1563,7 @@ do
   end
  end
  function missions.ensure(enemy)
-  if mode~='boss'then return end
+  if mode~='boss'or not cfg.bossAutoQuest then return end
   local id=enemy:GetAttribute('boss');local q=missions.definition(id)
   local profile=state.profile();if not profile then stopMove();return 'Waiting for mission profile'end
   local active=state.quest();local plan=missions.plan(q,active,profile.level,q and(not quests.offered or quests.offered(q)))
@@ -2013,6 +2014,7 @@ local function paint()
  if chakraButton then chakraButton.Text=cfg.autoChakra and'Auto Chakra: ON'or'Auto Chakra: OFF'end
  if tony.button then tony.button.Text=running and mode=='tony'and'Auto Susanoo: ON'or'Auto Susanoo: OFF'end
  if bossToggle then bossToggle.Text=running and mode=='boss'and'Auto Boss: ON'or'Auto Boss: OFF'end
+ if bossTimers.missions.toggle then bossTimers.missions.toggle.Text=cfg.bossAutoQuest and'Auto Quest: ON'or'Auto Quest: OFF';bossTimers.missions.toggle.BackgroundColor3=cfg.bossAutoQuest and Color3.fromRGB(103,61,153)or Color3.fromRGB(34,32,43)end
  if statsToggle then statsToggle.Text=cfg.autoStats and'Auto Stats: ON'or'Auto Stats: OFF'end
  if statsHint then statsHint.Text=autoStats.message end
  if statsPoints then
@@ -2047,7 +2049,7 @@ function api.setStatSelected(id,value)
  local valid=false;for _,stat in ipairs(progression.STATS)do if stat.id==id then valid=true;break end end
  assert(valid,'Unknown stat');cfg.statsSelection[id]=value==true and true or nil;save();paint()
 end
-function api.getBossMissionState()local m=bossTimers.missions;return {boss=m.boss,quest=m.quest,message=m.message,accepted=m.accepted,pending=m.pending and m.pending.stage,blocked=table.clone(m.blocked)}end
+function api.getBossMissionState()local m=bossTimers.missions;return {enabled=cfg.bossAutoQuest,boss=m.boss,quest=m.quest,message=m.message,accepted=m.accepted,pending=m.pending and m.pending.stage,blocked=table.clone(m.blocked)}end
 function api.getRaidPlans()local plans={};for id in pairs(raidDefinitions)do plans[id]=raidPreparation(id)end;return plans end
 function api.getAutoStatsState()return {enabled=cfg.autoStats,selected=table.clone(cfg.statsSelection),message=autoStats.message,confirmed=autoStats.confirmed,pending=autoStats.pending~=nil}end
 function api.setPlayerESP(value)cfg.playerEsp=value==true;save();updateESP();paint()end
@@ -2166,6 +2168,13 @@ function api.setBossSelected(id,value)
  if bossTarget and not validBoss(bossTarget)then bossTarget=nil;if mode=='boss'then stopMove()end end
  save();paint()
 end
+function api.setBossAutoQuest(value)
+ cfg.bossAutoQuest=value==true
+ local m=bossTimers.missions;m.pending=nil;m.blocked={};m.rewardSince=nil;m.confirmed=nil
+ m.message=cfg.bossAutoQuest and'Boss missions enabled'or'Boss missions disabled'
+ if running and mode=='boss'then bossTarget=nil;stopMove();message='Searching for selected bosses'end
+ save();paint()
+end
 function api.setBossEnabled(value)
  if value then running=true;cfg.autoSusanoo=false;perfect.release();tony.release();save();pvp.enabled=false;pvp.message='OFF';mode='boss';chosen=nil;bossTarget=nil;stopMove();message='Searching for selected bosses'
  elseif mode=='boss'then running=false;bossTarget=nil;stopMove();message='Paused'end
@@ -2199,7 +2208,7 @@ end
 function api.getNavigationState()local _,h=character();return {revision=api.revision,manualControl=route.ground.manual(),cameraControlled=false,inputMethod='native movement vector',segmented=route.ground.localRouting==true,gameplayMode=cfg.gameplayMode,status=route.ground.status,phase=route.ground.phase,aimAttemptAccuracy=.9,keys=table.clone(route.ground.keys or{}),index=route.ground.index,waypoints=route.ground.points and #route.ground.points or 0,hasFlightForce=route.velocity~=nil,holdingForward=route.ground.forward==true,walkSpeed=h and h.WalkSpeed,computing=route.ground.computing}end
 function api.getAutoChakraState()return {enabled=cfg.autoChakra,current=state.player.chakra(),maximum=state.player.chakra_max(),status=chakraStatus,restarts=autoCharge.restarts}end
 function api.setAutoChakra(value)cfg.autoChakra=value==true;if not cfg.autoChakra then releaseAutoCharge();autoCharge.lastValue=nil;autoCharge.retryAfter=0 end;chakraStatus=cfg.autoChakra and'Ready'or'OFF';save();paint()end
-function api.getState()return {revision=api.revision,gameplayMode=cfg.gameplayMode,combatDistance=cfg.legitDistance,navigation=route.ground.status,autoSusanoo=running and mode=='tony',antiAfk=alive and antiAfk.enabled,airSkills=cfg.airSkills,travelModes=travelModes.message,modeBar=state.mode(),autoRank=running and mode=='rank',rankGoal=rankGoal,autoLevel=cfg.autoLevel,hideKey=cfg.hideKey,mode=mode,bossEnabled=running and mode=='boss',bossSelection=table.clone(cfg.bossSelection),bossTarget=bossTarget and bossTarget.Name,autoChakra=cfg.autoChakra,chakraStatus=chakraStatus,chakra=state.player.chakra(),chakraMax=state.player.chakra_max(),rank=cfg.rank,enabled=running,message=message,quest=state.quest(),destination=route.goal and tostring(route.goal),travelSpeed=cfg.gameplayMode=='Legit'and(route.ground.speed or 0)or route.speed,corrections=route.corrections,hoverHeight=cfg.distance,weaponSlot=cfg.weaponSlot,following=route.follow~=nil}end
+function api.getState()return {revision=api.revision,gameplayMode=cfg.gameplayMode,combatDistance=cfg.legitDistance,navigation=route.ground.status,autoSusanoo=running and mode=='tony',antiAfk=alive and antiAfk.enabled,airSkills=cfg.airSkills,travelModes=travelModes.message,modeBar=state.mode(),autoRank=running and mode=='rank',rankGoal=rankGoal,autoLevel=cfg.autoLevel,hideKey=cfg.hideKey,mode=mode,bossEnabled=running and mode=='boss',bossAutoQuest=cfg.bossAutoQuest,bossSelection=table.clone(cfg.bossSelection),bossTarget=bossTarget and bossTarget.Name,autoChakra=cfg.autoChakra,chakraStatus=chakraStatus,chakra=state.player.chakra(),chakraMax=state.player.chakra_max(),rank=cfg.rank,enabled=running,message=message,quest=state.quest(),destination=route.goal and tostring(route.goal),travelSpeed=cfg.gameplayMode=='Legit'and(route.ground.speed or 0)or route.speed,corrections=route.corrections,hoverHeight=cfg.distance,weaponSlot=cfg.weaponSlot,following=route.follow~=nil}end
 function api.destroy()
  skillCycle.hold.destroy();skillCycle.equipment.flush();alive=false;running=false;route.ground.destroy();for _,list in pairs(travelModes.levels)do for _,record in ipairs(list)do record.connection:Disconnect()end end;tony.release();perfect.release();pcall(releaseAutoCharge);manualAim.target=nil;if combat.attack==manualAim.attack then combat.attack=manualAim.originalAttack end;pvp.enabled=false;if aim.point==silentAimPoint then aim.point=originalAimPoint end;for _,connection in ipairs(pvpListConnections)do connection:Disconnect()end;if state.skill_gate==airSkillGate then state.skill_gate=originalSkillGate end;releaseModeCharge();stopMove();for _,connection in ipairs(connections)do connection:Disconnect()end
  for _,tween in ipairs(visualTweens)do tween:Cancel()end
@@ -2252,7 +2261,12 @@ bossLabel.Parent=pages.Boss;bossLabel.Position=UDim2.fromOffset(18,51)
 local bossList=build('ScrollingFrame',pages.Boss,{Name='BossList',Position=UDim2.fromOffset(18,86),Size=UDim2.new(1,-36,0,178),BackgroundTransparency=1,BorderSizePixel=0,CanvasSize=UDim2.new(),AutomaticCanvasSize=Enum.AutomaticSize.Y,ScrollBarThickness=3,ScrollBarImageColor3=Color3.fromRGB(154,107,210),ScrollingDirection=Enum.ScrollingDirection.Y})
 build('UIGridLayout',bossList,{CellSize=UDim2.new(.5,-6,0,50),CellPadding=UDim2.fromOffset(8,8),FillDirectionMaxCells=2,SortOrder=Enum.SortOrder.LayoutOrder})
 for _,button in pairs(bossButtons)do button.Parent=bossList;button.Position=UDim2.new()end
-bossToggle.Parent=pages.Boss;bossToggle.Position=UDim2.fromOffset(18,282)
+bossToggle.Parent=pages.Boss;bossToggle.Position=UDim2.fromOffset(18,282);bossToggle.Size=UDim2.fromOffset(223,38)
+do
+ local button=build('TextButton',pages.Boss,{Name='BossAutoQuest',Text='',Position=UDim2.fromOffset(249,282),Size=UDim2.fromOffset(223,38),BackgroundColor3=Color3.fromRGB(49,40,65),TextColor3=Color3.fromRGB(235,230,245),Font=Enum.Font.GothamBold,TextSize=13,BorderSizePixel=0})
+ build('UICorner',button,{CornerRadius=UDim.new(0,6)});bossTimers.missions.toggle=button
+ table.insert(connections,button.Activated:Connect(function()api.setBossAutoQuest(not cfg.bossAutoQuest)end))
+end
 chakraButton.Parent=pages['Farm Settings'];chakraButton.Position=UDim2.fromOffset(18,155)
 local navigationBar=build('ScrollingFrame',panel,{Name='Navigation',Position=UDim2.fromOffset(18,48),Size=UDim2.new(1,-36,0,33),CanvasSize=UDim2.new(),AutomaticCanvasSize=Enum.AutomaticSize.X,ScrollingDirection=Enum.ScrollingDirection.X,ScrollBarThickness=2,BackgroundTransparency=1,BorderSizePixel=0})
 build('UIListLayout',navigationBar,{FillDirection=Enum.FillDirection.Horizontal,Padding=UDim.new(0,3),SortOrder=Enum.SortOrder.LayoutOrder})
