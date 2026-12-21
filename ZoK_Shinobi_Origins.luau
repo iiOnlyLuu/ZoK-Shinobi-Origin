@@ -1,4 +1,4 @@
--- ZoK | Shinobi Origins | r29
+-- ZoK | Shinobi Origins | r30
 local Players=game:GetService('Players')
 local RS=game:GetService('ReplicatedStorage')
 local Tags=game:GetService('CollectionService')
@@ -40,7 +40,7 @@ local aim=requireGame(client.aim)
 local abilities=requireGame(RS.shared.config.abilities)
 local kuromuRaid=requireGame(RS.shared.config.kuromu)
 local shukakoRaid=requireGame(RS.shared.config.shukako)
-local api={revision='r29'};env.ZoKShinobi=api
+local api={revision='r30'};env.ZoKShinobi=api
 api.titleTracker={config=requireGame(RS.shared.config.titles),rows={}}
 local alive,running=true,false
 local mode='quest'
@@ -2229,6 +2229,7 @@ function api.getAutoChakraState()return {enabled=cfg.autoChakra,current=state.pl
 function api.setAutoChakra(value)cfg.autoChakra=value==true;if not cfg.autoChakra then releaseAutoCharge();autoCharge.lastValue=nil;autoCharge.retryAfter=0 end;chakraStatus=cfg.autoChakra and'Ready'or'OFF';save();paint()end
 function api.getState()return {revision=api.revision,gameplayMode=cfg.gameplayMode,combatDistance=cfg.legitDistance,navigation=route.ground.status,autoSusanoo=running and mode=='tony',antiAfk=alive and antiAfk.enabled,airSkills=cfg.airSkills,travelModes=travelModes.message,modeBar=state.mode(),autoRank=running and mode=='rank',rankGoal=rankGoal,autoLevel=cfg.autoLevel,hideKey=cfg.hideKey,mode=mode,bossEnabled=running and mode=='boss',bossAutoQuest=cfg.bossAutoQuest,bossSelection=table.clone(cfg.bossSelection),bossTarget=bossTarget and bossTarget.Name,autoChakra=cfg.autoChakra,chakraStatus=chakraStatus,chakra=state.player.chakra(),chakraMax=state.player.chakra_max(),rank=cfg.rank,enabled=running,message=message,quest=state.quest(),destination=route.goal and tostring(route.goal),travelSpeed=cfg.gameplayMode=='Legit'and(route.ground.speed or 0)or route.speed,corrections=route.corrections,hoverHeight=cfg.distance,weaponSlot=cfg.weaponSlot,following=route.follow~=nil}end
 function api.destroy()
+ if api.closeBossMap then api.closeBossMap(false)end
  skillCycle.hold.destroy();skillCycle.equipment.flush();alive=false;running=false;route.ground.destroy();for _,list in pairs(travelModes.levels)do for _,record in ipairs(list)do record.connection:Disconnect()end end;tony.release();perfect.release();pcall(releaseAutoCharge);manualAim.target=nil;if combat.attack==manualAim.attack then combat.attack=manualAim.originalAttack end;pvp.enabled=false;if aim.point==silentAimPoint then aim.point=originalAimPoint end;for _,connection in ipairs(pvpListConnections)do connection:Disconnect()end;if state.skill_gate==airSkillGate then state.skill_gate=originalSkillGate end;releaseModeCharge();stopMove();for _,connection in ipairs(connections)do connection:Disconnect()end
  for _,tween in ipairs(visualTweens)do tween:Cancel()end
  espGui:Destroy();table.clear(espRecords);gui:Destroy();if env.ZoKShinobi==api then env.ZoKShinobi=nil end
@@ -2256,9 +2257,9 @@ build('UICorner',bossToggle,{CornerRadius=UDim.new(0,6)})
 table.insert(connections,bossToggle.Activated:Connect(function()api.setBossEnabled(not(running and mode=='boss'))end))
 -- Pestanas del menu; la configuracion se comparte entre Quest y Boss.
 local pages={};local tabs={}
-for _,name in ipairs({'Farm','Farm Options','PvP','Stats','Titles','Others','Farm Settings'})do
- pages[name]=build((name=='Farm Options'or name=='Farm Settings'or name=='PvP'or name=='Titles')and'ScrollingFrame'or'Frame',panel,{Name=name,BackgroundTransparency=1,BorderSizePixel=0,Position=UDim2.fromOffset(0,40),Size=UDim2.new(1,0,0,350),Visible=name=='Farm'})
- if name=='Farm Options'or name=='Farm Settings'or name=='PvP'or name=='Titles'then pages[name].CanvasSize=UDim2.new();pages[name].AutomaticCanvasSize=Enum.AutomaticSize.Y;pages[name].ScrollBarThickness=3;pages[name].ScrollingDirection=Enum.ScrollingDirection.Y end
+for _,name in ipairs({'Farm','Farm Options','PvP','Stats','Titles','Guides','Others','Farm Settings'})do
+ pages[name]=build((name=='Farm Options'or name=='Farm Settings'or name=='PvP'or name=='Titles'or name=='Guides')and'ScrollingFrame'or'Frame',panel,{Name=name,BackgroundTransparency=1,BorderSizePixel=0,Position=UDim2.fromOffset(0,40),Size=UDim2.new(1,0,0,350),Visible=name=='Farm'})
+ if name=='Farm Options'or name=='Farm Settings'or name=='PvP'or name=='Titles'or name=='Guides'then pages[name].CanvasSize=UDim2.new();pages[name].AutomaticCanvasSize=Enum.AutomaticSize.Y;pages[name].ScrollBarThickness=3;pages[name].ScrollingDirection=Enum.ScrollingDirection.Y end
 end
 pages.Quest=build('Frame',pages.Farm,{Name='Quest',BackgroundTransparency=1,Position=UDim2.fromOffset(0,40),Size=UDim2.new(1,0,1,-40),Visible=true})
 pages.Boss=build('Frame',pages.Farm,{Name='Boss',BackgroundTransparency=1,Position=UDim2.fromOffset(0,40),Size=UDim2.new(1,0,1,-40),Visible=false})
@@ -2289,7 +2290,7 @@ end
 chakraButton.Parent=pages['Farm Settings'];chakraButton.Position=UDim2.fromOffset(18,155)
 local navigationBar=build('ScrollingFrame',panel,{Name='Navigation',Position=UDim2.fromOffset(18,48),Size=UDim2.new(1,-36,0,33),CanvasSize=UDim2.new(),AutomaticCanvasSize=Enum.AutomaticSize.X,ScrollingDirection=Enum.ScrollingDirection.X,ScrollBarThickness=2,BackgroundTransparency=1,BorderSizePixel=0})
 build('UIListLayout',navigationBar,{FillDirection=Enum.FillDirection.Horizontal,Padding=UDim.new(0,3),SortOrder=Enum.SortOrder.LayoutOrder})
-for i,name in ipairs({'Farm','Farm Options','PvP','Stats','Titles','Others','Farm Settings'})do
+for i,name in ipairs({'Farm','Farm Options','PvP','Stats','Titles','Guides','Others','Farm Settings'})do
  local button=build('TextButton',navigationBar,{Text=name=='Farm Settings'and'Settings'or name,LayoutOrder=i,Size=UDim2.fromOffset(name=='Farm Options'and 95 or 68,30),BackgroundColor3=Color3.fromRGB(34,32,43),TextColor3=Color3.fromRGB(235,230,245),Font=Enum.Font.GothamBold,TextSize=12,BorderSizePixel=0})
  build('UICorner',button,{CornerRadius=UDim.new(0,6)});tabs[name]=button
  table.insert(connections,button.Activated:Connect(function()
@@ -2460,6 +2461,99 @@ end
  api.titleTracker.render()
  task.spawn(function()while alive do task.wait(1);if alive then pcall(api.titleTracker.render)end end end)
 end)()
+-- Guias basadas en los requisitos originales; no cambian el equipo ni el progreso.
+;(function()
+ local methods={rank='Complete the Academy / Hokaje promotion requirements. Level alone does not grant the title.',missions='Repeat completed missions. A boss kill without its accepted mission does not count as a completed mission.',s_rank='Accept an S-rank mission, defeat its target and wait for server-confirmed completion.',bosses='Defeat normal bosses; the server title counter confirms credit.',beasts='Defeat Kuromu. This title uses the Kuromu counter, not every raid boss.',hours='Accumulate in-game playtime. This is total playtime, not this Hub session.',arena_kills='Arena progression is marked Coming Soon in the original title config.',arena_streak='Arena progression is marked Coming Soon in the original title config.',arena_wins='Arena progression is marked Coming Soon in the original title config.',clan_first='Join the weekly #1 clan and meet the weekly prestige minimum. The title expires at the weekly reset.',clan_podium='Join the weekly #2 or #3 clan and meet the weekly prestige minimum. The title expires at the weekly reset.',tester='Granted through the game tester group role or by developers; normal farming does not unlock it.',creator='Requires Content Creator status approved by the game team.',developer='Reserved for members of the game development team.'}
+ function api.getGuide(kind)
+  local cards={}
+  if kind=='Leveling'then
+   cards[#cards+1]={name='Fast leveling route',text='Choose the highest unlocked mission you can finish reliably. Compare XP per full minute including travel, accepting and respawn; a higher rank is not always faster. The following levels are native minimums, not a measured fastest-route guarantee.'}
+   for _,rank in ipairs(quests.RANKS)do cards[#cards+1]={name='Lv '..rank.level..'+ · Rank '..rank.id,text=(rank.goal=='collect'and'Collection missions'or(rank.goal=='boss'and'Boss missions'or'Combat missions'))..' · Configured XP '..rank.xp..(rank.xp_max and('–'..rank.xp_max)or'')..'. Actual rewards depend on the specific mission and game modifiers.'}end
+   cards[#cards+1]={name='Reduce wasted time',text='Stay near the mission targets, finish the accepted mission before switching, and use a lower rank if deaths or long walks reduce XP per minute. At S rank, accept the matching boss quest before defeating the boss.'}
+   cards[#cards+1]={name='Equipment and stats',text='Use available damaging skills and a sustainable chakra supply. Ninjutsu increases jutsu damage; Taijutsu and Weapon improve their respective attacks. Owned XP titles can help PvE leveling; use the original title menu to equip up to three.'}
+   for _,rank in ipairs(ninjaRank.RANKS)do local r=rank.requirement;if r then local parts={'Level '..tostring(r.level or 0),'Completed missions '..tostring(r.missions or 0)};for _,letter in ipairs(ninjaRank.LETTERS)do if r.letters and r.letters[letter]then parts[#parts+1]=letter..' missions: '..r.letters[letter]end end;for _,trial in ipairs(r.trials or{})do for _,d in ipairs(ninjaRank.TRIALS)do if d.id==trial then parts[#parts+1]=d.text end end end;cards[#cards+1]={name='Promotion · '..rank.name,text=table.concat(parts,' · ')}end end
+  elseif kind=='Titles'then
+   for _,entry in ipairs(api.getTitlesProgress().rows)do local d=api.titleTracker.config.get(entry.id);cards[#cards+1]={name=entry.name..(entry.unlocked and' · UNLOCKED'or' · LOCKED'),text=entry.requirement..'\n'..(methods[d.need]or'Follow the original game requirement; no automatic unlock is assumed.')}end
+  elseif kind=='Boss Map'then
+   cards[#cards+1]={name='Real scene · observed boss locations',text='Open an overhead view of the loaded game scene. Numbered markers use actual boss positions or loaded lair markers. Missing positions are listed as unverified. This is not a fictional map; streamed-out scenery may be incomplete. Close the map to restore your camera and farm.'}
+   for _,entry in ipairs(api.getBossMapLocations())do cards[#cards+1]={name=entry.name..' · Lv '..entry.level,text=entry.at and string.format('Observed coordinates: X %.0f · Y %.0f · Z %.0f',entry.at.X,entry.at.Y,entry.at.Z)or'Position not loaded / not verified in this place. No marker is invented.'}end
+  end
+  return cards
+ end
+ function api.getBossMapLocations()
+  local result={};local folder=workspace:FindFirstChild('bosses')
+  for _,d in ipairs(bossCatalog)do
+   local object=folder and folder:FindFirstChild(d.name)
+   if not object and d.lair then object=workspace:FindFirstChild(d.lair,true)end
+   if not object and d.category=='raid'then object=workspace:FindFirstChild(d.name)end
+   local at=object and position(object)
+   result[#result+1]={id=d.id,name=d.name,level=d.level,at=at}
+  end
+  return result
+ end
+ local page=pages.Guides;local buttons={};local list=build('Frame',page,{Name='GuideCards',Position=UDim2.fromOffset(18,99),Size=UDim2.new(1,-40,0,0),AutomaticSize=Enum.AutomaticSize.Y,BackgroundTransparency=1})
+ build('UIListLayout',list,{Padding=UDim.new(0,9),SortOrder=Enum.SortOrder.LayoutOrder})
+ local function show(kind)
+  for _,child in ipairs(list:GetChildren())do if child:IsA('GuiObject')then child:Destroy()end end
+  for key,button in pairs(buttons)do button.BackgroundColor3=key==kind and Color3.fromRGB(103,61,153)or Color3.fromRGB(40,34,51)end
+  for index,card in ipairs(api.getGuide(kind))do
+   local row=build('Frame',list,{LayoutOrder=index,Size=UDim2.new(1,0,0,0),AutomaticSize=Enum.AutomaticSize.Y,BackgroundColor3=Color3.fromRGB(28,25,35),BorderSizePixel=0})
+   build('UICorner',row,{CornerRadius=UDim.new(0,7)});build('UIPadding',row,{PaddingTop=UDim.new(0,10),PaddingBottom=UDim.new(0,10),PaddingLeft=UDim.new(0,10),PaddingRight=UDim.new(0,10)})
+   build('UIListLayout',row,{Padding=UDim.new(0,7),SortOrder=Enum.SortOrder.LayoutOrder})
+   build('TextLabel',row,{Text=card.name,LayoutOrder=1,Size=UDim2.new(1,0,0,19),AutomaticSize=Enum.AutomaticSize.Y,TextWrapped=true,BackgroundTransparency=1,TextColor3=Color3.fromRGB(195,164,239),Font=Enum.Font.GothamBold,TextSize=14,TextXAlignment=Enum.TextXAlignment.Left})
+   build('TextLabel',row,{Text=card.text,LayoutOrder=2,Size=UDim2.new(1,0,0,17),AutomaticSize=Enum.AutomaticSize.Y,TextWrapped=true,BackgroundTransparency=1,TextColor3=Color3.fromRGB(222,215,232),Font=Enum.Font.Gotham,TextSize=12,TextXAlignment=Enum.TextXAlignment.Left})
+   if kind=='Boss Map'and index==1 then
+    local open=build('TextButton',row,{Text='OPEN REAL BOSS MAP',LayoutOrder=3,Size=UDim2.new(1,0,0,32),BackgroundColor3=Color3.fromRGB(103,61,153),TextColor3=Color3.new(1,1,1),Font=Enum.Font.GothamBold,TextSize=12,BorderSizePixel=0})
+    open.Activated:Connect(function()api.openBossMap()end)
+   end
+  end
+  page.CanvasPosition=Vector2.zero
+ end
+ for i,kind in ipairs({'Leveling','Titles','Boss Map'})do
+  local b=build('TextButton',page,{Text=kind,Position=UDim2.fromOffset(18+(i-1)*153,51),Size=UDim2.fromOffset(145,33),BackgroundColor3=Color3.fromRGB(40,34,51),TextColor3=Color3.fromRGB(235,230,245),Font=Enum.Font.GothamBold,TextSize=13,BorderSizePixel=0});buttons[kind]=b
+  build('UICorner',b,{CornerRadius=UDim.new(0,6)});table.insert(connections,b.Activated:Connect(function()show(kind)end))
+ end
+ show('Leveling')
+ local capture
+ function api.closeBossMap(resume)
+  if not capture then return end
+  local saved=capture;capture=nil
+  RunService:UnbindFromRenderStep('ZoKGuideMap')
+  saved.overlay:Destroy()
+  for object,enabled in pairs(saved.guis)do if object.Parent then object.Enabled=enabled end end
+  local camera=workspace.CurrentCamera;camera.CameraType=saved.kind;camera.CameraSubject=saved.subject;camera.CFrame=saved.cf;camera.FieldOfView=saved.fov
+  if resume~=false and alive then running=saved.running;mode=saved.mode;paint()end
+ end
+ function api.openBossMap()
+  api.closeBossMap();local entries=api.getBossMapLocations();local points={}
+  for _,e in ipairs(entries)do if e.at and math.abs(e.at.Y)<1000 then points[#points+1]=e end end
+  if #points==0 then return false,'No verified boss locations loaded'end
+  local camera=workspace.CurrentCamera
+  capture={running=running,mode=mode,kind=camera.CameraType,subject=camera.CameraSubject,cf=camera.CFrame,fov=camera.FieldOfView,guis={}}
+  running=false;stopMove()
+  for _,g in ipairs(player.PlayerGui:GetChildren())do if g:IsA('ScreenGui')then capture.guis[g]=g.Enabled;g.Enabled=false end end
+  local overlay=Instance.new('ScreenGui');overlay.Name='ZoKRealBossMap';overlay.IgnoreGuiInset=true;overlay.ResetOnSpawn=false;overlay.DisplayOrder=1000;overlay.Parent=player.PlayerGui;capture.overlay=overlay
+  local min,max=Vector3.new(math.huge,0,math.huge),Vector3.new(-math.huge,0,-math.huge)
+  for _,e in ipairs(points)do min=Vector3.new(math.min(min.X,e.at.X),0,math.min(min.Z,e.at.Z));max=Vector3.new(math.max(max.X,e.at.X),0,math.max(max.Z,e.at.Z))end
+  local center=(min+max)*.5;local span=math.max(max.X-min.X,max.Z-min.Z)+1000
+  local height=span/(2*math.tan(math.rad(70)*.5))
+  local cf=CFrame.lookAt(center+Vector3.new(0,height,0),center,Vector3.new(0,0,-1))
+  local bar=build('Frame',overlay,{Size=UDim2.new(1,0,0,62),BackgroundColor3=Color3.fromRGB(14,11,22),BorderSizePixel=0})
+  build('TextLabel',bar,{Text='SHINOBI ORIGINS · REAL SCENE BOSS MAP',Position=UDim2.fromOffset(24,10),Size=UDim2.new(1,-200,0,24),BackgroundTransparency=1,TextColor3=Color3.new(1,1,1),Font=Enum.Font.GothamBold,TextSize=19,TextXAlignment=Enum.TextXAlignment.Left})
+  build('TextLabel',bar,{Text='NORTH ↑  ·  Observed locations, not guaranteed spawn centers · Unloaded scenery may be missing',Position=UDim2.fromOffset(24,35),Size=UDim2.new(1,-36,0,18),BackgroundTransparency=1,TextColor3=Color3.fromRGB(190,175,215),Font=Enum.Font.Gotham,TextSize=12,TextXAlignment=Enum.TextXAlignment.Left})
+  local close=build('TextButton',bar,{Text='CLOSE MAP',Position=UDim2.new(1,-150,0,10),Size=UDim2.fromOffset(130,30),BackgroundColor3=Color3.fromRGB(103,61,153),TextColor3=Color3.new(1,1,1),Font=Enum.Font.GothamBold,TextSize=12,BorderSizePixel=0});close.Activated:Connect(function()api.closeBossMap()end)
+  local markers={}
+  for i,e in ipairs(points)do local label=build('TextLabel',overlay,{Text=i..' · '..e.name,Size=UDim2.fromOffset(150,27),AnchorPoint=Vector2.new(.5,.5),BackgroundColor3=Color3.fromRGB(24,17,36),BackgroundTransparency=.12,TextColor3=Color3.new(1,1,1),TextStrokeTransparency=.7,Font=Enum.Font.GothamBold,TextSize=13,BorderSizePixel=0});build('UICorner',label,{CornerRadius=UDim.new(0,5)});markers[#markers+1]={label=label,at=e.at}end
+  local missing={};for _,e in ipairs(entries)do if not e.at then missing[#missing+1]=e.name end end
+  build('TextLabel',overlay,{Text=#missing>0 and('NOT VERIFIED IN THIS PLACE: '..table.concat(missing,' · '))or'All listed positions verified in this scene',Position=UDim2.new(0,0,1,-34),Size=UDim2.new(1,0,0,34),BackgroundColor3=Color3.fromRGB(14,11,22),TextColor3=Color3.fromRGB(230,218,245),Font=Enum.Font.Gotham,TextSize=12,BorderSizePixel=0})
+  RunService:BindToRenderStep('ZoKGuideMap',Enum.RenderPriority.Camera.Value+5,function()
+   camera.CameraType=Enum.CameraType.Scriptable;camera.FieldOfView=70;camera.CFrame=cf
+   for _,m in ipairs(markers)do local at,visible=camera:WorldToViewportPoint(m.at);m.label.Visible=visible;m.label.Position=UDim2.fromOffset(at.X,at.Y)end
+  end)
+  task.delay(120,function()if capture and capture.overlay==overlay then api.closeBossMap()end end)
+  return true
+ end
+end)()
 local skillPage=pages['Farm Options']
 skillsToggle=build('TextButton',skillPage,{Text='',Position=UDim2.fromOffset(18,51),Size=UDim2.new(1,-36,0,38),BackgroundColor3=Color3.fromRGB(103,61,153),TextColor3=Color3.fromRGB(235,230,245),Font=Enum.Font.GothamBold,TextSize=14,BorderSizePixel=0})
 build('UICorner',skillsToggle,{CornerRadius=UDim.new(0,6)})
@@ -2551,7 +2645,7 @@ for _,zone in ipairs(Tags:GetTagged('quest_spawn'))do watchBossZone(zone)end
 table.insert(connections,Tags:GetInstanceAddedSignal('quest_spawn'):Connect(watchBossZone))
 -- Cabecera y pie fijos; el contenido nunca se dibuja encima de ellos.
 ;(function()
- for _,name in ipairs({'Farm','Farm Options','PvP','Stats','Titles','Others','Farm Settings'})do
+ for _,name in ipairs({'Farm','Farm Options','PvP','Stats','Titles','Guides','Others','Farm Settings'})do
   local page=pages[name]
   page.Position=UDim2.fromOffset(0,86);page.Size=UDim2.new(1,0,0,314);page.ClipsDescendants=true
   for _,child in ipairs(page:GetChildren())do
