@@ -1,4 +1,4 @@
--- ZoK | Shinobi Origins | r13
+-- ZoK | Shinobi Origins | r14
 local Players=game:GetService('Players')
 local RS=game:GetService('ReplicatedStorage')
 local Tags=game:GetService('CollectionService')
@@ -40,7 +40,7 @@ local aim=requireGame(client.aim)
 local abilities=requireGame(RS.shared.config.abilities)
 local kuromuRaid=requireGame(RS.shared.config.kuromu)
 local shukakoRaid=requireGame(RS.shared.config.shukako)
-local api={revision='r13'};env.ZoKShinobi=api
+local api={revision='r14'};env.ZoKShinobi=api
 local alive,running=true,false
 local mode='quest'
 local rankRequest
@@ -920,7 +920,7 @@ do
   end
  end)
 end
-local skillCycle={index=0,last=0,message='OFF',casts=0,blocked={},count=0,history={}}
+local skillCycle={index=0,last=0,message='OFF',casts=0,blocked={},count=0,history={},controller=requireGame(client.jutsus)}
 function skillCycle.collect(profile)
  local result={};local seen={}
  for _,id in ipairs(profile and profile.learned or{})do
@@ -952,12 +952,19 @@ function skillCycle.modeAllowed(id)
  end
  return true
 end
+-- Elementos primero; las armas arrojadizas quedan como respaldo.
+function skillCycle.priority(skill)
+ local family=(skill.name or''):match('^(.-) ·')
+ if family=='Fire'or family=='Lightning'or family=='Water'or family=='Wind'or family=='Earth'then return 0 end
+ return abilities.THROWABLES[skill.id]and 2 or 1
+end
 local function tryAutoSkill()
  if not cfg.autoSkills then skillCycle.message='OFF';return false end
  if cfg.gameplayMode=='Legit'and route.ground.phase~='skills'then return false end
  if not running or not farmAimTarget or not route.follow then skillCycle.message='Waiting for target';return false end
  local now=os.clock()
- if now-skillCycle.last<.15 or state.cast()or state.aiming()or chakra.charging()or travelModes.pending then return false end
+ if now-skillCycle.last<.05 or state.cast()or state.aiming()or chakra.charging()or travelModes.pending then return false end
+ if skillCycle.controller.busy()then skillCycle.message='Finishing active skill';return false end
  local learned=skillCycle.collect(state.profile());skillCycle.count=#learned
  local anchor
  for _,skill in pairs(state.skills())do
@@ -965,10 +972,11 @@ local function tryAutoSkill()
  end
  if type(state.cast_through)~='function'then skillCycle.message='Native casting unavailable';return false end
  if not anchor then skillCycle.message='No equipped skill for native casting';return false end
+ for priority=0,2 do
  for _=1,#learned do
   skillCycle.index=skillCycle.index%#learned+1
   local skill=learned[skillCycle.index]
-  if skillCycle.modeAllowed(skill.id)and now>=(skillCycle.blocked[skill.id]or 0)and not state.held_cooldowns()[skill.id]and now>=(state.cooldowns()[skill.id]or 0)and state.player.chakra()>=state.skill_cost(skill)then
+  if skillCycle.priority(skill)==priority and skillCycle.modeAllowed(skill.id)and now>=(skillCycle.blocked[skill.id]or 0)and not state.held_cooldowns()[skill.id]and now>=(state.cooldowns()[skill.id]or 0)and state.player.chakra()>=state.skill_cost(skill)then
    if cfg.gameplayMode=='Legit'then route.ground.prepareSkill()end
    local accepted=farmCombatCall(function()
     if not skillCycle.modeAllowed(skill.id)then return false end
@@ -980,8 +988,9 @@ local function tryAutoSkill()
     skillCycle.blocked[skill.id]=now+state.skill_cooldown(skill)
     skillCycle.message='Casting '..skill.id;return true
    end
-   skillCycle.blocked[skill.id]=now+2
+   skillCycle.blocked[skill.id]=now+.25
   end
+ end
  end
  skillCycle.message='All unlocked · '..#learned..' skills';return false
 end
