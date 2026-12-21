@@ -1,4 +1,4 @@
--- ZoK | Shinobi Origins | r09
+-- ZoK | Shinobi Origins | r10
 local Players=game:GetService('Players')
 local RS=game:GetService('ReplicatedStorage')
 local Tags=game:GetService('CollectionService')
@@ -40,7 +40,7 @@ local aim=requireGame(client.aim)
 local abilities=requireGame(RS.shared.config.abilities)
 local kuromuRaid=requireGame(RS.shared.config.kuromu)
 local shukakoRaid=requireGame(RS.shared.config.shukako)
-local api={revision='r09'};env.ZoKShinobi=api
+local api={revision='r10'};env.ZoKShinobi=api
 local alive,running=true,false
 local mode='quest'
 local rankRequest
@@ -891,7 +891,7 @@ do
      local batch={};local embeds={}
      for id,drop in pairs(dropWebhook.queue)do
       batch[id]=drop;dropWebhook.queue[id]=nil
-      embeds[#embeds+1]={title='Legendary+ item obtained',color=10181046,fields={{name='Player',value=player.Name,inline=true},{name='Item',value=drop.name,inline=true},{name='Rarity',value=drop.rarity,inline=true},{name='Obtained',value=tostring(drop.count),inline=true},{name='Inventory total',value=tostring(drop.total),inline=true}}}
+      embeds[#embeds+1]={title='Shinobi Origins',description='Item Acquired!',color=10181046,fields={{name='Account Name',value=player.Name,inline=true},{name='Item Name',value=drop.name,inline=true},{name='Rarity',value=drop.rarity,inline=true},{name='Quantity',value=tostring(drop.count),inline=true},{name='Inventory Total',value=tostring(drop.total),inline=true}}}
       if #embeds>=10 then break end
      end
      local endpoint=cfg.webhookUrl
@@ -1598,7 +1598,7 @@ local function build(class,parent,properties)
  end
  return object
 end
-local panel=build('Frame',gui,{Size=UDim2.fromOffset(490,470),AnchorPoint=Vector2.new(.5,.5),Position=UDim2.fromScale(.5,.5),BackgroundTransparency=.16,BackgroundColor3=Color3.fromRGB(15,14,20),BorderSizePixel=0,Active=true})
+local panel=build('Frame',gui,{Size=UDim2.fromOffset(490,470),AnchorPoint=Vector2.new(.5,.5),Position=UDim2.fromScale(.5,.5),BackgroundTransparency=.07,BackgroundColor3=Color3.fromRGB(15,14,20),BorderSizePixel=0,Active=true})
 build('UICorner',panel,{CornerRadius=UDim.new(0,10)})
 local outline=build('UIStroke',panel,{Color=Color3.fromRGB(155,105,220),Transparency=.2,Thickness=1.2})
 local scale=build('UIScale',panel,{Scale=.86})
@@ -1873,8 +1873,8 @@ table.insert(connections,bossToggle.Activated:Connect(function()api.setBossEnabl
 -- Pestanas del menu; la configuracion se comparte entre Quest y Boss.
 local pages={};local tabs={}
 for _,name in ipairs({'Farm','Farm Options','PvP','Stats','Others','Farm Settings'})do
- pages[name]=build(name=='Farm Options'and'ScrollingFrame'or'Frame',panel,{Name=name,BackgroundTransparency=1,BorderSizePixel=0,Position=UDim2.fromOffset(0,40),Size=UDim2.new(1,0,0,350),Visible=name=='Farm'})
- if name=='Farm Options'then pages[name].CanvasSize=UDim2.new();pages[name].AutomaticCanvasSize=Enum.AutomaticSize.Y;pages[name].ScrollBarThickness=3;pages[name].ScrollingDirection=Enum.ScrollingDirection.Y end
+ pages[name]=build((name=='Farm Options'or name=='Farm Settings')and'ScrollingFrame'or'Frame',panel,{Name=name,BackgroundTransparency=1,BorderSizePixel=0,Position=UDim2.fromOffset(0,40),Size=UDim2.new(1,0,0,350),Visible=name=='Farm'})
+ if name=='Farm Options'or name=='Farm Settings'then pages[name].CanvasSize=UDim2.new();pages[name].AutomaticCanvasSize=Enum.AutomaticSize.Y;pages[name].ScrollBarThickness=3;pages[name].ScrollingDirection=Enum.ScrollingDirection.Y end
 end
 pages.Quest=build('Frame',pages.Farm,{Name='Quest',BackgroundTransparency=1,Position=UDim2.fromOffset(0,40),Size=UDim2.new(1,0,1,-40),Visible=true})
 pages.Boss=build('Frame',pages.Farm,{Name='Boss',BackgroundTransparency=1,Position=UDim2.fromOffset(0,40),Size=UDim2.new(1,0,1,-40),Visible=false})
@@ -2066,6 +2066,23 @@ if zones then
 end
 for _,zone in ipairs(Tags:GetTagged('quest_spawn'))do watchBossZone(zone)end
 table.insert(connections,Tags:GetInstanceAddedSignal('quest_spawn'):Connect(watchBossZone))
+-- Cabecera y pie fijos; el contenido nunca se dibuja encima de ellos.
+;(function()
+ for _,name in ipairs({'Farm','Farm Options','PvP','Stats','Others','Farm Settings'})do
+  local page=pages[name]
+  page.Position=UDim2.fromOffset(0,86);page.Size=UDim2.new(1,0,0,314);page.ClipsDescendants=true
+  for _,child in ipairs(page:GetChildren())do
+   if child:IsA('GuiObject')then child.Position-=UDim2.fromOffset(0,46)end
+  end
+  if page:IsA('ScrollingFrame')then
+   page.ScrollBarImageColor3=Color3.fromRGB(154,107,210)
+   page.ScrollBarThickness=3;page.ElasticBehavior=Enum.ElasticBehavior.Never
+   page.CanvasPosition=Vector2.zero
+   build('UIPadding',page,{PaddingBottom=UDim.new(0,12)})
+  end
+ end
+ build('Frame',panel,{Name='FooterDivider',Position=UDim2.fromOffset(18,401),Size=UDim2.new(1,-36,0,1),BackgroundColor3=Color3.fromRGB(100,79,130),BackgroundTransparency=.55,BorderSizePixel=0})
+end)()
 if cfg.autoSusanoo then api.setAutoSusanoo(true)end
 task.spawn(function()
  while alive do
