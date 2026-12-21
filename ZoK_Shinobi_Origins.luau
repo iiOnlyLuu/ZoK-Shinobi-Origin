@@ -1,4 +1,4 @@
--- ZoK | Shinobi Origins | r24
+-- ZoK | Shinobi Origins | r25
 local Players=game:GetService('Players')
 local RS=game:GetService('ReplicatedStorage')
 local Tags=game:GetService('CollectionService')
@@ -40,7 +40,7 @@ local aim=requireGame(client.aim)
 local abilities=requireGame(RS.shared.config.abilities)
 local kuromuRaid=requireGame(RS.shared.config.kuromu)
 local shukakoRaid=requireGame(RS.shared.config.shukako)
-local api={revision='r24'};env.ZoKShinobi=api
+local api={revision='r25'};env.ZoKShinobi=api
 local alive,running=true,false
 local mode='quest'
 local rankRequest
@@ -553,13 +553,6 @@ local function move(destination,range)
  return(r.Position-destination).Magnitude<=(range or 6)
 end
 function route.combatPoint(target)
- if cfg.autoSkills then
-  if route.castEnemy~=target then
-   local look=target.CFrame.LookVector;local flat=Vector3.new(look.X,0,look.Z)
-   route.castEnemy=target;route.castOffset=flat.Magnitude>.01 and-flat.Unit or Vector3.new(0,0,1)
-  end
-  return target.Position+route.castOffset*math.max(4,cfg.distance)
- end
  route.castEnemy=nil;route.castOffset=nil
  return target.Position+Vector3.new(0,cfg.distance,0)
 end
@@ -602,9 +595,7 @@ local function advance(dt)
  local displacement=velocity*math.min(dt,.05)
  r.CFrame=r.CFrame+displacement;route.expected=r.Position
  route.velocity.VectorVelocity=Vector3.zero;r.AssemblyLinearVelocity=Vector3.zero;r.AssemblyAngularVelocity=Vector3.zero
- if route.follow and route.castOffset and delta.Magnitude<15 then
-  if(route.follow.Position-r.Position).Magnitude>.1 then r.CFrame=CFrame.lookAt(r.Position,route.follow.Position)end
- elseif route.follow and delta.Magnitude<15 then
+ if route.follow and delta.Magnitude<15 then
   -- Acostado boca abajo: mira al enemigo desde arriba.
   local look=route.follow.CFrame.LookVector;local forward=Vector3.new(look.X,0,look.Z)
   if forward.Magnitude<.01 then forward=Vector3.new(0,0,-1)end
@@ -1541,7 +1532,7 @@ local function selectedRaidStep()
  return nil,notice
 end
 -- Auto Boss acepta la mision nativa correspondiente antes de iniciar el combate.
-bossTimers.missions={blocked={},accepted=0,message='Ready',lastAbandon=-math.huge}
+bossTimers.missions={blocked={},accepted=0,message='Ready'}
 do
  local missions=bossTimers.missions
  function missions.definition(id)
@@ -1576,28 +1567,26 @@ do
   if plan=='reward'then stopMove();missions.message='Waiting for boss mission reward';return missions.message end
   local now=os.clock();missions.confirmed=nil
   if plan=='replace'then
-   stopMove()
    local previous=quests.get(active.id)
    if previous and(active.progress or 0)>=(previous.count or 1)then
     if missions.rewardId~=active.id then missions.rewardId=active.id;missions.rewardSince=now end
-    if now-(missions.rewardSince or now)<2 then missions.message='Waiting for previous mission reward';return missions.message end
+    if now-(missions.rewardSince or now)<2 then stopMove();missions.message='Waiting for previous mission reward';return missions.message end
    end
-   if now-missions.lastAbandon>=2 then missions.lastAbandon=now;network.quest_abandon.Fire()end
-   missions.pending=nil;missions.message='Switching to '..q.title..' mission';return missions.message
+   -- El boton nativo de aceptar ya reemplaza la mision anterior; no hace falta abandonarla primero.
   end
-  if now<(missions.blocked[id]or 0)then missions.message='Boss mission cooldown';return end
+  if now<(missions.blocked[id]or 0)then missions.message='Mission retry deferred';return end
   local entry=missions.giver(q)
-  if not entry then stopMove();missions.blocked[id]=now+10;missions.message='Quest NPC unavailable · '..q.title;return missions.message end
+  if not entry then stopMove();missions.blocked[id]=now+3;missions.message='Quest NPC unavailable · '..q.title;return missions.message end
   if not move(entry.at,math.max(3,math.min(8,(quests.TALK_DISTANCE or 10)-2)))then missions.message='Going to '..q.title..' quest NPC';return missions.message end
   local pending=missions.pending
   if not pending or pending.quest~=q.id or pending.giver~=entry.id then pending={quest=q.id,giver=entry.id,stage='talk',tries=0,at=-math.huge};missions.pending=pending end
   if pending.stage=='talk'then
    if pending.tries>=3 then
-    missions.blocked[id]=now+(quests.BOSS_COOLDOWN or 60);missions.pending=nil;missions.message='Boss mission not confirmed · Trying another boss';return missions.message
+    missions.blocked[id]=now+3;missions.pending=nil;missions.message='Boss mission not confirmed · Trying another boss';return missions.message
    end
    pending.tries+=1;pending.stage='accept';pending.at=now;network.quest_talk.Fire(entry.id)
   elseif pending.stage=='accept'and now-pending.at>=.25 then
-   if running and mode=='boss'and state.quest().id==''then network.quest_accept.Fire(entry.id)end
+   if running and mode=='boss'and state.quest().id~=q.id then network.quest_accept.Fire(entry.id)end
    pending.stage='wait';pending.at=now
   elseif pending.stage=='wait'and now-pending.at>=2 then pending.stage='talk'end
   missions.message='Accepting '..q.title..' mission';return missions.message
@@ -2037,7 +2026,7 @@ local function paint()
  if autoLevelButton then autoLevelButton.Text=cfg.autoLevel and'Auto Level: ON'or'Auto Level: OFF'end
  if keyButton then keyButton.Text=capturingKey and'Press a key · Esc to cancel'or('Hide / Show: '..cfg.hideKey)end
  if distanceLabel then
-  distanceLabel.Text=cfg.gameplayMode=='Legit'and('Combat distance: '..cfg.legitDistance..' studs')or((cfg.autoSkills and'Distance from target: 'or'Distance above target: ')..cfg.distance..' studs')
+  distanceLabel.Text=cfg.gameplayMode=='Legit'and('Combat distance: '..cfg.legitDistance..' studs')or('Distance above target: '..cfg.distance..' studs')
   local fraction=cfg.gameplayMode=='Legit'and(cfg.legitDistance-3)/3 or(cfg.distance-3)/22
   sliderFill.Size=UDim2.new(fraction,0,1,0);sliderKnob.Position=UDim2.new(fraction,-7,.5,-7)
  end
