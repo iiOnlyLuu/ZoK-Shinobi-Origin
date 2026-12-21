@@ -1,4 +1,4 @@
--- ZoK | Shinobi Origins | r19
+-- ZoK | Shinobi Origins | r20
 local Players=game:GetService('Players')
 local RS=game:GetService('ReplicatedStorage')
 local Tags=game:GetService('CollectionService')
@@ -40,7 +40,7 @@ local aim=requireGame(client.aim)
 local abilities=requireGame(RS.shared.config.abilities)
 local kuromuRaid=requireGame(RS.shared.config.kuromu)
 local shukakoRaid=requireGame(RS.shared.config.shukako)
-local api={revision='r19'};env.ZoKShinobi=api
+local api={revision='r20'};env.ZoKShinobi=api
 local alive,running=true,false
 local mode='quest'
 local rankRequest
@@ -860,12 +860,18 @@ do
   end
   return totals
  end
+ -- Ropa del catalogo nativo y espadas; materiales, llaves y otros tipos quedan fuera.
+ function dropWebhook.allowedEquipment(item)
+  if not item then return false end
+  if item.category=='Outfits'then return true end
+  return item.category=='Weapons'and item.kind=='Melee Weapon'and(item.id=='melee_kusanagi'or item.id=='melee_cleaversword'or item.id=='melee_samehada')
+ end
  function dropWebhook.changes(before,after)
   local drops={};if not before then return drops end
   for id,count in pairs(after)do
    local delta=count-(before[id]or 0)
    local item=items.get(id);local grade=item and rarity.get(item.rarity)
-   if delta>0 and grade and grade.order>=rarity.get('legendary').order then
+   if delta>0 and dropWebhook.allowedEquipment(item)and grade and grade.order>=rarity.get('legendary').order then
     drops[#drops+1]={id=id,name=item.name or id,rarity=grade.label,count=delta,total=count}
    end
   end
@@ -1972,7 +1978,7 @@ end
 function api.testWebhook(grade)
  if not dropWebhook.validUrl(cfg.webhookUrl)then dropWebhook.message='Add a Discord webhook first';return false end
  grade=grade=='mythic'and'Mythic'or'Legendary'
- dropWebhook.queue['__simulation_'..grade]={name=grade=='Mythic'and(items.get('chakra_kuromu').name)or(items.get('acc_hidano_necklace').name),rarity=grade,count=1,total=1,simulation=true}
+ dropWebhook.queue['__simulation_'..grade]={name=grade=='Mythic'and(items.get('outfit_obuto').name)or(items.get('acc_hidano_necklace').name),rarity=grade,count=1,total=1,simulation=true}
  dropWebhook.testing=true;dropWebhook.message='Simulation queued';return true
 end
 function api.getWebhookState()return {enabled=cfg.webhookEnabled,configured=dropWebhook.validUrl(cfg.webhookUrl),message=dropWebhook.message,sent=dropWebhook.sent}end
