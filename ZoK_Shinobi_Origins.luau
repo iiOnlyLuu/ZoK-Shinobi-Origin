@@ -1,4 +1,4 @@
--- ZoK | Shinobi Origins | r08
+-- ZoK | Shinobi Origins | r09
 local Players=game:GetService('Players')
 local RS=game:GetService('ReplicatedStorage')
 local Tags=game:GetService('CollectionService')
@@ -40,12 +40,12 @@ local aim=requireGame(client.aim)
 local abilities=requireGame(RS.shared.config.abilities)
 local kuromuRaid=requireGame(RS.shared.config.kuromu)
 local shukakoRaid=requireGame(RS.shared.config.shukako)
-local api={revision='r08'};env.ZoKShinobi=api
+local api={revision='r09'};env.ZoKShinobi=api
 local alive,running=true,false
 local mode='quest'
 local rankRequest
 local rankGoal
-local cfg={gameplayMode='Illegal',legitDistance=3.5,modeCEnabled=true,modeCLevel=0,modeZEnabled=true,modeZLevel=0,rank='D',autoChakra=false,bossSelection={},distance=7,weaponSlot=1,hideKey='RightAlt',autoLevel=false,airSkills=true,pvpTarget=0,playerEsp=false,autoStats=false,statsSelection={},autoSkills=false,manualAim=true,autoSusanoo=false,skills={E=true,R=true,T=true,G=true,V=true,B=true,['RMB+E']=true}}
+local cfg={webhookUrl='',webhookEnabled=false,gameplayMode='Illegal',legitDistance=3.5,modeCEnabled=true,modeCLevel=0,modeZEnabled=true,modeZLevel=0,rank='D',autoChakra=false,bossSelection={},distance=7,weaponSlot=1,hideKey='RightAlt',autoLevel=false,airSkills=true,pvpTarget=0,playerEsp=false,autoStats=false,statsSelection={},autoSkills=false,manualAim=true,autoSusanoo=false,skills={E=true,R=true,T=true,G=true,V=true,B=true,['RMB+E']=true}}
 local connections={}
 local visualTweens={}
 -- Anti-AFK siempre activo mientras el Hub siga abierto.
@@ -81,6 +81,8 @@ local ranks={'F','E','D','C','B','A','S'}
 if persist then pcall(function()
  if not isfolder(folder)then makefolder(folder)end
  if isfile(file)then local saved=Http:JSONDecode(readfile(file));if table.find(ranks,saved.rank)then cfg.rank=saved.rank end;if type(saved.autoChakra)=='boolean'then cfg.autoChakra=saved.autoChakra end;if type(saved.autoLevel)=='boolean'then cfg.autoLevel=saved.autoLevel end;if type(saved.airSkills)=='boolean'then cfg.airSkills=saved.airSkills end
+  if type(saved.webhookUrl)=='string'then cfg.webhookUrl=saved.webhookUrl end
+  if type(saved.webhookEnabled)=='boolean'then cfg.webhookEnabled=saved.webhookEnabled end
   if type(saved.autoStats)=='boolean'then cfg.autoStats=saved.autoStats end
   if type(saved.statsSelection)=='table'then for _,stat in ipairs(progression.STATS)do if saved.statsSelection[stat.id]==true then cfg.statsSelection[stat.id]=true end end end
   if type(saved.playerEsp)=='boolean'then cfg.playerEsp=saved.playerEsp end
@@ -835,6 +837,89 @@ local function farmCombatCall(callback)
  return result
 end
 -- Lanzamiento por funciones nativas: conserva intactas las habilidades equipadas.
+-- Avisos de drops: compara cantidades totales y omite el inventario inicial.
+local dropWebhook={queue={},message='OFF',sent=0}
+do
+ local rarity=requireGame(RS.shared.config.rarity)
+ local baseline;local lastPoll=0;local nextSend=0
+ local transport=request or http_request or(syn and syn.request)
+ function dropWebhook.validUrl(url)
+  if type(url)~='string'then return false end
+  local host,path=url:match('^https://([^/]+)(/[^?#]+)$')
+  if host~='discord.com'and host~='discordapp.com'then return false end
+  return path~=nil and(path:match('^/api/webhooks/%d+/[%w_%-]+$')~=nil or path:match('^/api/v%d+/webhooks/%d+/[%w_%-]+$')~=nil)
+ end
+ function dropWebhook.snapshot(profile)
+  local totals={}
+  for _,item in ipairs(profile.items or{})do
+   local count=item.count or 1
+   if type(item.id)=='string'and type(count)=='number'and count>0 then totals[item.id]=(totals[item.id]or 0)+count end
+  end
+  return totals
+ end
+ function dropWebhook.changes(before,after)
+  local drops={};if not before then return drops end
+  for id,count in pairs(after)do
+   local delta=count-(before[id]or 0)
+   local item=items.get(id);local grade=item and rarity.get(item.rarity)
+   if delta>0 and grade and grade.order>=rarity.get('legendary').order then
+    drops[#drops+1]={id=id,name=item.name or id,rarity=grade.label,count=delta,total=count}
+   end
+  end
+  return drops
+ end
+ function dropWebhook.reset()dropWebhook.queue={};local profile=state.profile();baseline=profile and dropWebhook.snapshot(profile)or nil;nextSend=0 end
+ table.insert(connections,RunService.Heartbeat:Connect(function()
+  if os.clock()-lastPoll<.5 then return end;lastPoll=os.clock()
+  local profile=state.profile();if not profile then baseline=nil;return end
+  local totals=dropWebhook.snapshot(profile)
+  if cfg.webhookEnabled and dropWebhook.validUrl(cfg.webhookUrl)then
+   for _,drop in ipairs(dropWebhook.changes(baseline,totals))do
+    local pending=dropWebhook.queue[drop.id]
+    if pending then pending.count+=drop.count;pending.total=drop.total else dropWebhook.queue[drop.id]=drop end
+   end
+  end
+  baseline=totals
+  if dropWebhook.label then dropWebhook.label.Text=dropWebhook.message end
+  if dropWebhook.button then dropWebhook.button.Text=cfg.webhookEnabled and'Notifications: ON'or'Notifications: OFF'end
+ end))
+ task.spawn(function()
+  while alive do
+   if cfg.webhookEnabled and dropWebhook.validUrl(cfg.webhookUrl)and os.clock()>=nextSend and next(dropWebhook.queue)then
+    if type(transport)~='function'then dropWebhook.message='HTTP request unavailable';nextSend=os.clock()+30
+    else
+     local batch={};local embeds={}
+     for id,drop in pairs(dropWebhook.queue)do
+      batch[id]=drop;dropWebhook.queue[id]=nil
+      embeds[#embeds+1]={title='Legendary+ item obtained',color=10181046,fields={{name='Player',value=player.Name,inline=true},{name='Item',value=drop.name,inline=true},{name='Rarity',value=drop.rarity,inline=true},{name='Obtained',value=tostring(drop.count),inline=true},{name='Inventory total',value=tostring(drop.total),inline=true}}}
+      if #embeds>=10 then break end
+     end
+     local endpoint=cfg.webhookUrl
+     local ok,response=pcall(transport,{Url=endpoint..'?wait=true',Method='POST',Headers={['Content-Type']='application/json'},Body=Http:JSONEncode({username='ZoK Hub',allowed_mentions={parse={}},embeds=embeds})})
+     local status=ok and type(response)=='table'and tonumber(response.StatusCode)or 0
+     if status>=200 and status<300 then dropWebhook.sent+=#embeds;dropWebhook.message='Sent · '..dropWebhook.sent;nextSend=os.clock()+2
+     elseif alive and cfg.webhookEnabled and cfg.webhookUrl==endpoint then
+      local retry=2
+      if status==429 then
+       local decoded,body=pcall(Http.JSONDecode,Http,response.Body or'')
+       if decoded and type(body)=='table'then retry=math.clamp(tonumber(body.retry_after)or 2,1,300)end
+      end
+      for id,drop in pairs(batch)do
+       drop.attempts=(drop.attempts or 0)+1
+       if drop.attempts<4 then
+        local pending=dropWebhook.queue[id]
+        if pending then pending.count+=drop.count else dropWebhook.queue[id]=drop end
+       end
+      end
+      dropWebhook.message=status>0 and('Discord HTTP '..status)or'Webhook connection failed';nextSend=os.clock()+retry
+      if status==401 or status==403 or status==404 then cfg.webhookEnabled=false;dropWebhook.queue={};save()end
+     end
+    end
+   end
+   task.wait(.5)
+  end
+ end)
+end
 local skillCycle={index=0,last=0,message='OFF',casts=0,blocked={},count=0,history={}}
 function skillCycle.collect(profile)
  local result={};local seen={}
@@ -1656,6 +1741,16 @@ function api.getESPState()
 end
 function api.setManualAim(value)cfg.manualAim=value==true;if not cfg.manualAim then manualAim.target=nil;manualAim.faceUntil=0 end;save();paint()end
 function api.getManualAimState()return {enabled=cfg.manualAim,target=manualAim.target and manualAim.target.Name,redirects=manualAim.redirects,bossRange=100}end
+function api.setWebhookUrl(value)
+ value=tostring(value or''):match('^%s*(.-)%s*$')
+ if value~=''and not dropWebhook.validUrl(value)then dropWebhook.message='Invalid Discord webhook URL';return false end
+ cfg.webhookUrl=value;dropWebhook.reset();dropWebhook.message=value==''and'No webhook configured'or'Webhook saved';save();return true
+end
+function api.setWebhookEnabled(value)
+ if value and not dropWebhook.validUrl(cfg.webhookUrl)then dropWebhook.message='Add a Discord webhook first';return false end
+ cfg.webhookEnabled=value==true;dropWebhook.reset();dropWebhook.message=cfg.webhookEnabled and'Watching Legendary+ drops'or'OFF';save();return true
+end
+function api.getWebhookState()return {enabled=cfg.webhookEnabled,configured=dropWebhook.validUrl(cfg.webhookUrl),message=dropWebhook.message,sent=dropWebhook.sent}end
 function api.setAutoSkills(value)cfg.autoSkills=value==true;skillCycle.message=cfg.autoSkills and'Ready'or'OFF';save();paint()end
 function api.setSkillSelected(key,value)assert(table.find(skillKeys,key),'Unknown skill key');cfg.skills[key]=value==true;save();paint()end
 function api.getAutoSkillsState()return {enabled=cfg.autoSkills,selected=table.clone(cfg.skills),message=skillCycle.message,casts=skillCycle.casts,unlocked=skillCycle.count,history=table.clone(skillCycle.history)}end
@@ -1840,6 +1935,21 @@ table.insert(connections,keyButton.Activated:Connect(function()capturingKey=not 
 airButton=build('TextButton',general,{Text='',Position=UDim2.fromOffset(249,291),Size=UDim2.fromOffset(223,36),BackgroundColor3=Color3.fromRGB(49,40,65),TextColor3=Color3.fromRGB(235,230,245),Font=Enum.Font.GothamBold,TextSize=13,BorderSizePixel=0})
 build('UICorner',airButton,{CornerRadius=UDim.new(0,6)})
 table.insert(connections,airButton.Activated:Connect(function()api.setAirSkills(not cfg.airSkills)end))
+do
+build('TextLabel',general,{Text='Discord Webhook · Legendary+',Position=UDim2.fromOffset(18,351),Size=UDim2.new(1,-36,0,26),BackgroundTransparency=1,TextColor3=Color3.fromRGB(220,220,230),Font=Enum.Font.GothamBold,TextSize=13,TextXAlignment=Enum.TextXAlignment.Left})
+local webhookInput=build('TextBox',general,{Text='',PlaceholderText=cfg.webhookUrl~=''and'Webhook saved · click to replace'or'Paste Discord webhook URL',Position=UDim2.fromOffset(18,384),Size=UDim2.new(1,-36,0,36),BackgroundColor3=Color3.fromRGB(34,32,43),TextColor3=Color3.fromRGB(235,230,245),Font=Enum.Font.Gotham,TextSize=12,ClearTextOnFocus=false,BorderSizePixel=0})
+build('UICorner',webhookInput,{CornerRadius=UDim.new(0,6)})
+local webhookButton=build('TextButton',general,{Text=cfg.webhookEnabled and'Notifications: ON'or'Notifications: OFF',Position=UDim2.fromOffset(18,432),Size=UDim2.new(1,-36,0,36),BackgroundColor3=Color3.fromRGB(103,61,153),TextColor3=Color3.fromRGB(235,230,245),Font=Enum.Font.GothamBold,TextSize=13,BorderSizePixel=0})
+build('UICorner',webhookButton,{CornerRadius=UDim.new(0,6)});dropWebhook.button=webhookButton
+dropWebhook.label=build('TextLabel',general,{Text='',Position=UDim2.fromOffset(18,478),Size=UDim2.new(1,-36,0,38),BackgroundTransparency=1,TextColor3=Color3.fromRGB(195,180,215),Font=Enum.Font.Gotham,TextSize=12,TextWrapped=true,TextXAlignment=Enum.TextXAlignment.Left})
+table.insert(connections,webhookInput.FocusLost:Connect(function()
+ if webhookInput.Text~=''then api.setWebhookUrl(webhookInput.Text)end
+ webhookInput.Text='';webhookInput.PlaceholderText=cfg.webhookUrl~=''and'Webhook saved · click to replace'or'Paste Discord webhook URL'
+end))
+table.insert(connections,webhookButton.Activated:Connect(function()
+ api.setWebhookEnabled(not cfg.webhookEnabled);webhookButton.Text=cfg.webhookEnabled and'Notifications: ON'or'Notifications: OFF'
+end))
+end
 -- Jugadores disponibles; una sola seleccion activa para mantener el objetivo.
 local pvpPage=pages.PvP
 pvpToggle=build('TextButton',pvpPage,{Text='',Position=UDim2.fromOffset(18,51),Size=UDim2.fromOffset(223,38),BackgroundColor3=Color3.fromRGB(103,61,153),TextColor3=Color3.fromRGB(235,230,245),Font=Enum.Font.GothamBold,TextSize=14,BorderSizePixel=0})
