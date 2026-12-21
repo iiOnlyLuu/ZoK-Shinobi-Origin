@@ -1,4 +1,4 @@
--- ZoK | Shinobi Origins | r14
+-- ZoK | Shinobi Origins | r15
 local Players=game:GetService('Players')
 local RS=game:GetService('ReplicatedStorage')
 local Tags=game:GetService('CollectionService')
@@ -40,7 +40,7 @@ local aim=requireGame(client.aim)
 local abilities=requireGame(RS.shared.config.abilities)
 local kuromuRaid=requireGame(RS.shared.config.kuromu)
 local shukakoRaid=requireGame(RS.shared.config.shukako)
-local api={revision='r14'};env.ZoKShinobi=api
+local api={revision='r15'};env.ZoKShinobi=api
 local alive,running=true,false
 local mode='quest'
 local rankRequest
@@ -836,7 +836,7 @@ local function farmCombatCall(callback)
  if not ok then error(result,0)end
  return result
 end
--- Lanzamiento por funciones nativas: conserva intactas las habilidades equipadas.
+-- Lanzamiento nativo de tecnicas equipadas; un intento local no confirma ejecucion del servidor.
 -- Avisos de drops: compara cantidades totales y omite el inventario inicial.
 local dropWebhook={queue={},message='OFF',sent=0}
 do
@@ -922,10 +922,11 @@ do
 end
 local skillCycle={index=0,last=0,message='OFF',casts=0,blocked={},count=0,history={},controller=requireGame(client.jutsus)}
 function skillCycle.collect(profile)
- local result={};local seen={}
+ local result={};local seen={};local equipped={}
+ for _,id in ipairs(profile and profile.loadout or{})do equipped[id]=true end
  for _,id in ipairs(profile and profile.learned or{})do
   local skill=abilities.get(id)
-  if skill and not seen[id]and not abilities.MODES[id]and not abilities.ITEMS[id]and not abilities.OFF[id]and(abilities.fits(2,id)or abilities.fits(3,id))then
+  if skill and equipped[id]and not seen[id]and not abilities.MODES[id]and not abilities.ITEMS[id]and not abilities.OFF[id]and(abilities.fits(2,id)or abilities.fits(3,id))then
    seen[id]=true;result[#result+1]=skill
   end
  end
@@ -986,13 +987,13 @@ local function tryAutoSkill()
    if accepted then
     skillCycle.last=now;skillCycle.casts+=1;skillCycle.history[skill.id]=(skillCycle.history[skill.id]or 0)+1
     skillCycle.blocked[skill.id]=now+state.skill_cooldown(skill)
-    skillCycle.message='Casting '..skill.id;return true
+    skillCycle.message='Requested '..skill.id;return true
    end
    skillCycle.blocked[skill.id]=now+.25
   end
  end
  end
- skillCycle.message='All unlocked · '..#learned..' skills';return false
+ skillCycle.message='Equipped · '..#learned..' skills';return false
 end
 local function attackSelected()
  if cfg.gameplayMode=='Legit'then
@@ -1769,7 +1770,7 @@ end
 function api.getWebhookState()return {enabled=cfg.webhookEnabled,configured=dropWebhook.validUrl(cfg.webhookUrl),message=dropWebhook.message,sent=dropWebhook.sent}end
 function api.setAutoSkills(value)cfg.autoSkills=value==true;skillCycle.message=cfg.autoSkills and'Ready'or'OFF';save();paint()end
 function api.setSkillSelected(key,value)assert(table.find(skillKeys,key),'Unknown skill key');cfg.skills[key]=value==true;save();paint()end
-function api.getAutoSkillsState()return {enabled=cfg.autoSkills,selected=table.clone(cfg.skills),message=skillCycle.message,casts=skillCycle.casts,unlocked=skillCycle.count,history=table.clone(skillCycle.history)}end
+function api.getAutoSkillsState()return {enabled=cfg.autoSkills,selected=table.clone(cfg.skills),message=skillCycle.message,attempts=skillCycle.casts,available=skillCycle.count,attemptHistory=table.clone(skillCycle.history)}end
 function api.setPvPTarget(userId)
  assert(type(userId)=='number'and userId>0 and userId==math.floor(userId),'Invalid UserId')
  assert(userId~=player.UserId,'Choose another player')
@@ -2004,7 +2005,7 @@ local skillPage=pages['Farm Options']
 skillsToggle=build('TextButton',skillPage,{Text='',Position=UDim2.fromOffset(18,51),Size=UDim2.new(1,-36,0,38),BackgroundColor3=Color3.fromRGB(103,61,153),TextColor3=Color3.fromRGB(235,230,245),Font=Enum.Font.GothamBold,TextSize=14,BorderSizePixel=0})
 build('UICorner',skillsToggle,{CornerRadius=UDim.new(0,6)})
 table.insert(connections,skillsToggle.Activated:Connect(function()api.setAutoSkills(not cfg.autoSkills)end))
-build('TextLabel',skillPage,{Text='All unlocked skills',Position=UDim2.fromOffset(18,112),Size=UDim2.new(1,-36,0,38),BackgroundTransparency=1,TextColor3=Color3.fromRGB(215,200,235),Font=Enum.Font.GothamBold,TextSize=14})
+build('TextLabel',skillPage,{Text='Equipped combat skills',Position=UDim2.fromOffset(18,112),Size=UDim2.new(1,-36,0,38),BackgroundTransparency=1,TextColor3=Color3.fromRGB(215,200,235),Font=Enum.Font.GothamBold,TextSize=14})
 skillsHint=build('TextLabel',skillPage,{Text='',Position=UDim2.fromOffset(18,219),Size=UDim2.new(1,-36,0,52),BackgroundTransparency=1,TextColor3=Color3.fromRGB(195,180,215),Font=Enum.Font.Gotham,TextSize=12,TextWrapped=true,TextXAlignment=Enum.TextXAlignment.Left})
 manualAimToggle=build('TextButton',skillPage,{Text='',Position=UDim2.fromOffset(18,535),Size=UDim2.fromOffset(223,38),BackgroundColor3=Color3.fromRGB(103,61,153),TextColor3=Color3.fromRGB(235,230,245),Font=Enum.Font.GothamBold,TextSize=14,BorderSizePixel=0})
 build('UICorner',manualAimToggle,{CornerRadius=UDim.new(0,6)})
