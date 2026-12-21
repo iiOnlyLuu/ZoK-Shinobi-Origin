@@ -1,4 +1,4 @@
--- ZoK | Shinobi Origins | r06
+-- ZoK | Shinobi Origins | r07
 local Players=game:GetService('Players')
 local RS=game:GetService('ReplicatedStorage')
 local Tags=game:GetService('CollectionService')
@@ -40,7 +40,7 @@ local aim=requireGame(client.aim)
 local abilities=requireGame(RS.shared.config.abilities)
 local kuromuRaid=requireGame(RS.shared.config.kuromu)
 local shukakoRaid=requireGame(RS.shared.config.shukako)
-local api={revision='r06'};env.ZoKShinobi=api
+local api={revision='r07'};env.ZoKShinobi=api
 local alive,running=true,false
 local mode='quest'
 local rankRequest
@@ -857,6 +857,7 @@ local function tryAutoSkill()
  for _,skill in pairs(state.skills())do
   if skill and not abilities.MODES[skill.id]and not abilities.ITEMS[skill.id]then anchor=skill.id;break end
  end
+ if type(state.cast_through)~='function'then skillCycle.message='Native casting unavailable';return false end
  if not anchor then skillCycle.message='No equipped skill for native casting';return false end
  for _=1,#learned do
   skillCycle.index=skillCycle.index%#learned+1
@@ -865,7 +866,6 @@ local function tryAutoSkill()
    if cfg.gameplayMode=='Legit'then route.ground.prepareSkill()end
    local accepted=farmCombatCall(function()
     if state.skill_gate and state.skill_gate(skill.id)=='refuse'then return false end
-    if not state.cast_ready(skill.id,anchor)then return false end
     return state.cast_through(skill.id,anchor)
    end)
    if accepted then
