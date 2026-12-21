@@ -40,7 +40,7 @@ local aim=requireGame(client.aim)
 local abilities=requireGame(RS.shared.config.abilities)
 local kuromuRaid=requireGame(RS.shared.config.kuromu)
 local shukakoRaid=requireGame(RS.shared.config.shukako)
-local api={revision='r26'};env.ZoKShinobi=api
+local api={revision='r27'};env.ZoKShinobi=api
 local alive,running=true,false
 local mode='quest'
 local rankRequest
@@ -344,16 +344,24 @@ do
    ground.sprintBefore=nil
   end
  end
+ -- Usa el punto del cuerpo mas cercano; el centro de un jefe gigante puede estar muy alto.
+ local function bodyPoint(target,point)
+  local localPoint=target.CFrame:PointToObjectSpace(point)
+  local half=target.Size*.5
+  return target.CFrame:PointToWorldSpace(Vector3.new(math.clamp(localPoint.X,-half.X,half.X),math.clamp(localPoint.Y,-half.Y,half.Y),math.clamp(localPoint.Z,-half.Z,half.Z)))
+ end
  local function combatGoal(victim,root)
   local away=Vector3.new(root.Position.X-victim.Position.X,0,root.Position.Z-victim.Position.Z)
   if away.Magnitude<.1 then away=Vector3.new(0,0,1)end
-  return victim.Position+away.Unit*cfg.legitDistance
+  local point=bodyPoint(victim,root.Position)
+  return Vector3.new(point.X,root.Position.Y,point.Z)+away.Unit*cfg.legitDistance
  end
  local function visibleRange(root,range)
   local target=route.follow;if not target or not target.Parent then return false end
-  if flatDistance(root.Position,target.Position)>range or math.abs(root.Position.Y-target.Position.Y)>6 then return false end
+  local point=bodyPoint(target,root.Position)
+  if(root.Position-point).Magnitude>range then return false end
   local params=RaycastParams.new();params.FilterType=Enum.RaycastFilterType.Exclude;params.FilterDescendantsInstances={player.Character,target.Parent};params.RespectCanCollide=true;params.IgnoreWater=true
-  return workspace:Raycast(root.Position,target.Position-root.Position,params)==nil
+  return workspace:Raycast(root.Position,point-root.Position,params)==nil
  end
  local function inCombat(root)return visibleRange(root,cfg.legitDistance+1.5)end
  local function setEnemy(target)
@@ -382,8 +390,9 @@ do
   setEnemy(route.follow)
   if ground.phase~='approach'and not visibleRange(root,35)then phase('approach',0)end
   if ground.phase=='approach'then
-   if not inCombat(root)then return false end
-   phase('melee',1.2+math.random()*.8)
+   if not inCombat(root)then
+    if cfg.autoSkills and visibleRange(root,35)then phase('skills',2)else return false end
+   else phase('melee',1.2+math.random()*.8)end
   end
   if animate.sprint_on()then animate.toggle_sprint()end
   ground.direction=nil
@@ -455,7 +464,7 @@ do
   if cfg.gameplayMode~='Legit'or not running or not route.follow or manualControl()then return end
   if ground.phase~='skills'and not state.cast()and not state.aiming()then return end
   local _,h,root=character();if not root or not h or h.Health<=0 or not visibleRange(root,math.min(35,type(maxDistance)=='number'and maxDistance or 35))then return end
-  local point=route.follow.Position
+  local point=bodyPoint(route.follow,root.Position)
   if os.clock()<(ground.shotUntil or 0)then
    local velocity=route.follow.AssemblyLinearVelocity
    local lead=velocity and Vector3.new(velocity.X,0,velocity.Z)*.06 or Vector3.zero
