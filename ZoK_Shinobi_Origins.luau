@@ -1,4 +1,4 @@
--- ZoK | Shinobi Origins | r12
+-- ZoK | Shinobi Origins | r13
 local Players=game:GetService('Players')
 local RS=game:GetService('ReplicatedStorage')
 local Tags=game:GetService('CollectionService')
@@ -40,7 +40,7 @@ local aim=requireGame(client.aim)
 local abilities=requireGame(RS.shared.config.abilities)
 local kuromuRaid=requireGame(RS.shared.config.kuromu)
 local shukakoRaid=requireGame(RS.shared.config.shukako)
-local api={revision='r12'};env.ZoKShinobi=api
+local api={revision='r13'};env.ZoKShinobi=api
 local alive,running=true,false
 local mode='quest'
 local rankRequest
@@ -891,7 +891,7 @@ do
      local batch={};local embeds={}
      for id,drop in pairs(dropWebhook.queue)do
       batch[id]=drop;dropWebhook.queue[id]=nil
-      embeds[#embeds+1]={title='Shinobi Origins',description=drop.simulation and'SIMULATION · No item was obtained.'or'Item Acquired!',color=10181046,fields={{name='Account Name',value=player.Name,inline=true},{name='Item Name',value=drop.name,inline=true},{name='Rarity',value=drop.rarity,inline=true},{name='Quantity',value=tostring(drop.count),inline=true},{name='Inventory Total',value=tostring(drop.total),inline=true}}}
+      embeds[#embeds+1]={title='Shinobi Origins',description=drop.simulation and'SIMULATION · No item was obtained.'or'Item Acquired!',color=10181046,fields={{name='Account Name',value=player.Name,inline=false},{name='Item Name',value=drop.name,inline=false},{name='Rarity',value=drop.rarity,inline=false}}}
       if #embeds>=10 then break end
      end
      local endpoint=cfg.webhookUrl
@@ -1754,7 +1754,7 @@ end
 function api.testWebhook(grade)
  if not dropWebhook.validUrl(cfg.webhookUrl)then dropWebhook.message='Add a Discord webhook first';return false end
  grade=grade=='mythic'and'Mythic'or'Legendary'
- dropWebhook.queue['__simulation_'..grade]={name='TEST · '..grade..' item',rarity=grade,count=1,total=1,simulation=true}
+ dropWebhook.queue['__simulation_'..grade]={name=grade=='Mythic'and(items.get('chakra_kuromu').name)or(items.get('acc_hidano_necklace').name),rarity=grade,count=1,total=1,simulation=true}
  dropWebhook.testing=true;dropWebhook.message='Simulation queued';return true
 end
 function api.getWebhookState()return {enabled=cfg.webhookEnabled,configured=dropWebhook.validUrl(cfg.webhookUrl),message=dropWebhook.message,sent=dropWebhook.sent}end
