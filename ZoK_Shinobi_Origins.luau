@@ -1,4 +1,4 @@
--- ZoK | Shinobi Origins | r07
+-- ZoK | Shinobi Origins | r08
 local Players=game:GetService('Players')
 local RS=game:GetService('ReplicatedStorage')
 local Tags=game:GetService('CollectionService')
@@ -40,7 +40,7 @@ local aim=requireGame(client.aim)
 local abilities=requireGame(RS.shared.config.abilities)
 local kuromuRaid=requireGame(RS.shared.config.kuromu)
 local shukakoRaid=requireGame(RS.shared.config.shukako)
-local api={revision='r07'};env.ZoKShinobi=api
+local api={revision='r08'};env.ZoKShinobi=api
 local alive,running=true,false
 local mode='quest'
 local rankRequest
@@ -846,6 +846,27 @@ function skillCycle.collect(profile)
  end
  return result
 end
+-- Comprueba el modo real del personaje, no la habilidad aprendida ni la seleccion del menu.
+function skillCycle.modeAllowed(id)
+ local c=player.Character
+ if id=='spirit_bomb'then
+  local definition=jutsus.get(id)
+  local requirement=definition and definition.spirit_bomb
+  if not c or not requirement then return false end
+  local form=c:GetAttribute(beast.FORM)
+  local shape=beast.form_of(c)
+  return(type(form)=='number'and form>=requirement.min_form and beast.is_kuromu(c))or(shape~=nil and shape.bomb==true)
+ elseif id=='chakra_hands'then
+  return c~=nil and beast.form_of(c)~=nil and beast.is_kuromu(c)==true
+ elseif id=='sand_spikes'then
+  local shape=c and beast.form_of(c)
+  return shape~=nil and shape.block_skill==id
+ elseif id=='sand_gale'then
+  local shape=c and beast.form_of(c)
+  return shape~=nil and c:GetAttribute(beast.KIND)==beast.SHUKAKO
+ end
+ return true
+end
 local function tryAutoSkill()
  if not cfg.autoSkills then skillCycle.message='OFF';return false end
  if cfg.gameplayMode=='Legit'and route.ground.phase~='skills'then return false end
@@ -862,9 +883,10 @@ local function tryAutoSkill()
  for _=1,#learned do
   skillCycle.index=skillCycle.index%#learned+1
   local skill=learned[skillCycle.index]
-  if now>=(skillCycle.blocked[skill.id]or 0)and not state.held_cooldowns()[skill.id]and now>=(state.cooldowns()[skill.id]or 0)and state.player.chakra()>=state.skill_cost(skill)then
+  if skillCycle.modeAllowed(skill.id)and now>=(skillCycle.blocked[skill.id]or 0)and not state.held_cooldowns()[skill.id]and now>=(state.cooldowns()[skill.id]or 0)and state.player.chakra()>=state.skill_cost(skill)then
    if cfg.gameplayMode=='Legit'then route.ground.prepareSkill()end
    local accepted=farmCombatCall(function()
+    if not skillCycle.modeAllowed(skill.id)then return false end
     if state.skill_gate and state.skill_gate(skill.id)=='refuse'then return false end
     return state.cast_through(skill.id,anchor)
    end)
