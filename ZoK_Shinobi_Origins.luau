@@ -1,4 +1,4 @@
--- ZoK | Shinobi Origins | r11
+-- ZoK | Shinobi Origins | r12
 local Players=game:GetService('Players')
 local RS=game:GetService('ReplicatedStorage')
 local Tags=game:GetService('CollectionService')
@@ -40,7 +40,7 @@ local aim=requireGame(client.aim)
 local abilities=requireGame(RS.shared.config.abilities)
 local kuromuRaid=requireGame(RS.shared.config.kuromu)
 local shukakoRaid=requireGame(RS.shared.config.shukako)
-local api={revision='r11'};env.ZoKShinobi=api
+local api={revision='r12'};env.ZoKShinobi=api
 local alive,running=true,false
 local mode='quest'
 local rankRequest
@@ -868,7 +868,7 @@ do
   end
   return drops
  end
- function dropWebhook.reset()dropWebhook.queue={};local profile=state.profile();baseline=profile and dropWebhook.snapshot(profile)or nil;nextSend=0 end
+ function dropWebhook.reset()dropWebhook.queue={};dropWebhook.testing=false;local profile=state.profile();baseline=profile and dropWebhook.snapshot(profile)or nil;nextSend=0 end
  table.insert(connections,RunService.Heartbeat:Connect(function()
   if os.clock()-lastPoll<.5 then return end;lastPoll=os.clock()
   local profile=state.profile();if not profile then baseline=nil;return end
@@ -885,20 +885,20 @@ do
  end))
  task.spawn(function()
   while alive do
-   if cfg.webhookEnabled and dropWebhook.validUrl(cfg.webhookUrl)and os.clock()>=nextSend and next(dropWebhook.queue)then
+   if(cfg.webhookEnabled or dropWebhook.testing)and dropWebhook.validUrl(cfg.webhookUrl)and os.clock()>=nextSend and next(dropWebhook.queue)then
     if type(transport)~='function'then dropWebhook.message='HTTP request unavailable';nextSend=os.clock()+30
     else
      local batch={};local embeds={}
      for id,drop in pairs(dropWebhook.queue)do
       batch[id]=drop;dropWebhook.queue[id]=nil
-      embeds[#embeds+1]={title='Shinobi Origins',description='Item Acquired!',color=10181046,fields={{name='Account Name',value=player.Name,inline=true},{name='Item Name',value=drop.name,inline=true},{name='Rarity',value=drop.rarity,inline=true},{name='Quantity',value=tostring(drop.count),inline=true},{name='Inventory Total',value=tostring(drop.total),inline=true}}}
+      embeds[#embeds+1]={title='Shinobi Origins',description=drop.simulation and'SIMULATION · No item was obtained.'or'Item Acquired!',color=10181046,fields={{name='Account Name',value=player.Name,inline=true},{name='Item Name',value=drop.name,inline=true},{name='Rarity',value=drop.rarity,inline=true},{name='Quantity',value=tostring(drop.count),inline=true},{name='Inventory Total',value=tostring(drop.total),inline=true}}}
       if #embeds>=10 then break end
      end
      local endpoint=cfg.webhookUrl
      local ok,response=pcall(transport,{Url=endpoint..'?wait=true',Method='POST',Headers={['Content-Type']='application/json'},Body=Http:JSONEncode({username='ZoK Hub',allowed_mentions={parse={}},embeds=embeds})})
      local status=ok and type(response)=='table'and tonumber(response.StatusCode)or 0
-     if status>=200 and status<300 then dropWebhook.sent+=#embeds;dropWebhook.message='Sent · '..dropWebhook.sent;nextSend=os.clock()+2
-     elseif alive and cfg.webhookEnabled and cfg.webhookUrl==endpoint then
+     if status>=200 and status<300 then dropWebhook.sent+=#embeds;dropWebhook.message='Sent · '..dropWebhook.sent;nextSend=os.clock()+2;if not next(dropWebhook.queue)then dropWebhook.testing=false end
+     elseif alive and(cfg.webhookEnabled or dropWebhook.testing)and cfg.webhookUrl==endpoint then
       local retry=2
       if status==429 then
        local decoded,body=pcall(Http.JSONDecode,Http,response.Body or'')
@@ -1751,6 +1751,12 @@ function api.setWebhookEnabled(value)
  if value and not dropWebhook.validUrl(cfg.webhookUrl)then dropWebhook.message='Add a Discord webhook first';return false end
  cfg.webhookEnabled=value==true;dropWebhook.reset();dropWebhook.message=cfg.webhookEnabled and'Watching Legendary+ drops'or'OFF';save();return true
 end
+function api.testWebhook(grade)
+ if not dropWebhook.validUrl(cfg.webhookUrl)then dropWebhook.message='Add a Discord webhook first';return false end
+ grade=grade=='mythic'and'Mythic'or'Legendary'
+ dropWebhook.queue['__simulation_'..grade]={name='TEST · '..grade..' item',rarity=grade,count=1,total=1,simulation=true}
+ dropWebhook.testing=true;dropWebhook.message='Simulation queued';return true
+end
 function api.getWebhookState()return {enabled=cfg.webhookEnabled,configured=dropWebhook.validUrl(cfg.webhookUrl),message=dropWebhook.message,sent=dropWebhook.sent}end
 function api.setAutoSkills(value)cfg.autoSkills=value==true;skillCycle.message=cfg.autoSkills and'Ready'or'OFF';save();paint()end
 function api.setSkillSelected(key,value)assert(table.find(skillKeys,key),'Unknown skill key');cfg.skills[key]=value==true;save();paint()end
@@ -1940,8 +1946,11 @@ do
 build('TextLabel',general,{Text='Discord Webhook · Legendary+',Position=UDim2.fromOffset(18,351),Size=UDim2.new(1,-36,0,26),BackgroundTransparency=1,TextColor3=Color3.fromRGB(220,220,230),Font=Enum.Font.GothamBold,TextSize=13,TextXAlignment=Enum.TextXAlignment.Left})
 local webhookInput=build('TextBox',general,{Text='',PlaceholderText=cfg.webhookUrl~=''and'Webhook saved · click to replace'or'Paste Discord webhook URL',Position=UDim2.fromOffset(18,384),Size=UDim2.new(1,-36,0,36),BackgroundColor3=Color3.fromRGB(34,32,43),TextColor3=Color3.fromRGB(235,230,245),Font=Enum.Font.Gotham,TextSize=12,ClearTextOnFocus=false,BorderSizePixel=0})
 build('UICorner',webhookInput,{CornerRadius=UDim.new(0,6)})
-local webhookButton=build('TextButton',general,{Text=cfg.webhookEnabled and'Notifications: ON'or'Notifications: OFF',Position=UDim2.fromOffset(18,432),Size=UDim2.new(1,-36,0,36),BackgroundColor3=Color3.fromRGB(103,61,153),TextColor3=Color3.fromRGB(235,230,245),Font=Enum.Font.GothamBold,TextSize=13,BorderSizePixel=0})
+local webhookButton=build('TextButton',general,{Text=cfg.webhookEnabled and'Notifications: ON'or'Notifications: OFF',Position=UDim2.fromOffset(18,432),Size=UDim2.fromOffset(223,36),BackgroundColor3=Color3.fromRGB(103,61,153),TextColor3=Color3.fromRGB(235,230,245),Font=Enum.Font.GothamBold,TextSize=13,BorderSizePixel=0})
 build('UICorner',webhookButton,{CornerRadius=UDim.new(0,6)});dropWebhook.button=webhookButton
+local testWebhookButton=build('TextButton',general,{Text='Test Notification',Position=UDim2.fromOffset(249,432),Size=UDim2.fromOffset(223,36),BackgroundColor3=Color3.fromRGB(49,40,65),TextColor3=Color3.fromRGB(235,230,245),Font=Enum.Font.GothamBold,TextSize=13,BorderSizePixel=0})
+build('UICorner',testWebhookButton,{CornerRadius=UDim.new(0,6)})
+table.insert(connections,testWebhookButton.Activated:Connect(function()api.testWebhook('legendary')end))
 dropWebhook.label=build('TextLabel',general,{Text='',Position=UDim2.fromOffset(18,478),Size=UDim2.new(1,-36,0,38),BackgroundTransparency=1,TextColor3=Color3.fromRGB(195,180,215),Font=Enum.Font.Gotham,TextSize=12,TextWrapped=true,TextXAlignment=Enum.TextXAlignment.Left})
 table.insert(connections,webhookInput.FocusLost:Connect(function()
  if webhookInput.Text~=''then api.setWebhookUrl(webhookInput.Text)end
