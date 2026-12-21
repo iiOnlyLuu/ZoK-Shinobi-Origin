@@ -1,4 +1,4 @@
--- ZoK | Shinobi Origins | r20
+-- ZoK | Shinobi Origins | r21
 local Players=game:GetService('Players')
 local RS=game:GetService('ReplicatedStorage')
 local Tags=game:GetService('CollectionService')
@@ -40,7 +40,7 @@ local aim=requireGame(client.aim)
 local abilities=requireGame(RS.shared.config.abilities)
 local kuromuRaid=requireGame(RS.shared.config.kuromu)
 local shukakoRaid=requireGame(RS.shared.config.shukako)
-local api={revision='r20'};env.ZoKShinobi=api
+local api={revision='r21'};env.ZoKShinobi=api
 local alive,running=true,false
 local mode='quest'
 local rankRequest
@@ -1330,10 +1330,16 @@ local function validBoss(object)
  if not object or not object.Parent then return false end
  local id=object:GetAttribute('boss')
  if id=='kuromu'and state.profile().level<kuromuRaid.QUEST.level or id=='shukako'and state.profile().level<shukakoRaid.QUEST.level then return false end
+ local missions=bossTimers.missions
+ if missions and os.clock()<(missions.blocked[id]or 0)and state.quest().id~=id then return false end
  local h=object:FindFirstChildOfClass('Humanoid')
  return cfg.bossSelection[object:GetAttribute('boss')]==true and h~=nil and h.Health>0 and bossRoot(object)~=nil
 end
 local function selectBoss()
+ local active=state.quest();local definition=active.id~=''and quests.get(active.id)
+ if definition and definition.goal=='boss'then
+  for _,object in ipairs(liveBossModels())do if validBoss(object)and questTargetMatch(definition,object:GetAttribute('boss'))then bossTarget=object;return object end end
+ end
  if validBoss(bossTarget)then return bossTarget end
  bossTarget=nil
  local _,_,root=character();local distance
@@ -1432,6 +1438,7 @@ local function raidPoint(definition)
  return npc and position(npc)
 end
 local function raidFight(model)
+ local wait=bossTimers.missions.ensure(model);if wait then return wait end
  if not hover(model)then return 'Moving to '..model.Name end
  local why=attackSelected();return why or('Raid combat · '..model.Name)
 end
@@ -1509,6 +1516,69 @@ local function selectedRaidStep()
  end
  return nil,notice
 end
+-- Auto Boss acepta la mision nativa correspondiente antes de iniciar el combate.
+bossTimers.missions={blocked={},accepted=0,message='Ready',lastAbandon=-math.huge}
+do
+ local missions=bossTimers.missions
+ function missions.definition(id)
+  if quests.boss_quest then local q=quests.boss_quest(id);if q then return q end end
+  for _,q in ipairs(quests.LIST)do if q.goal=='boss'and questTargetMatch(q,id)then return q end end
+ end
+ function missions.plan(q,active,level,offered)
+  if not q then return 'none'end
+  if active and active.id==q.id then return(active.progress or 0)>=(q.count or 1)and'reward'or'ready'end
+  if level<(q.level or 1)or not offered then return 'unavailable'end
+  if active and active.id~=''then return 'replace'end
+  return 'accept'
+ end
+ function missions.giver(q)
+  for _,entry in ipairs(givers.list())do if entry.quest==q.id and typeof(entry.at)=='Vector3' then return{id=entry.id,at=entry.at}end end
+  for _,npc in ipairs(Tags:GetTagged('quest_giver'))do
+   local id=npc:GetAttribute('giver_id');local at=position(npc)
+   if npc:GetAttribute('quest')==q.id and type(id)=='number'and at and not npc:GetAttribute('leaving')then return{id=id,at=at}end
+  end
+ end
+ function missions.ensure(enemy)
+  if mode~='boss'then return end
+  local id=enemy:GetAttribute('boss');local q=missions.definition(id)
+  local profile=state.profile();if not profile then stopMove();return 'Waiting for mission profile'end
+  local active=state.quest();local plan=missions.plan(q,active,profile.level,q and(not quests.offered or quests.offered(q)))
+  missions.boss=id;missions.quest=q and q.id or nil
+  if plan=='none'or plan=='unavailable'then missions.message=plan=='none'and'No native mission for this boss'or'Boss mission unavailable here';return end
+  if plan=='ready'then
+   if missions.confirmed~=active.id then missions.accepted+=1;missions.confirmed=active.id end
+   missions.pending=nil;missions.blocked[id]=nil;missions.rewardSince=nil;missions.message='Mission active · '..q.title;return
+  end
+  if plan=='reward'then stopMove();missions.message='Waiting for boss mission reward';return missions.message end
+  local now=os.clock();missions.confirmed=nil
+  if plan=='replace'then
+   stopMove()
+   local previous=quests.get(active.id)
+   if previous and(active.progress or 0)>=(previous.count or 1)then
+    if missions.rewardId~=active.id then missions.rewardId=active.id;missions.rewardSince=now end
+    if now-(missions.rewardSince or now)<2 then missions.message='Waiting for previous mission reward';return missions.message end
+   end
+   if now-missions.lastAbandon>=2 then missions.lastAbandon=now;network.quest_abandon.Fire()end
+   missions.pending=nil;missions.message='Switching to '..q.title..' mission';return missions.message
+  end
+  if now<(missions.blocked[id]or 0)then missions.message='Boss mission cooldown';return end
+  local entry=missions.giver(q)
+  if not entry then stopMove();missions.blocked[id]=now+10;missions.message='Quest NPC unavailable · '..q.title;return missions.message end
+  if not move(entry.at,math.max(3,math.min(8,(quests.TALK_DISTANCE or 10)-2)))then missions.message='Going to '..q.title..' quest NPC';return missions.message end
+  local pending=missions.pending
+  if not pending or pending.quest~=q.id or pending.giver~=entry.id then pending={quest=q.id,giver=entry.id,stage='talk',tries=0,at=-math.huge};missions.pending=pending end
+  if pending.stage=='talk'then
+   if pending.tries>=3 then
+    missions.blocked[id]=now+(quests.BOSS_COOLDOWN or 60);missions.pending=nil;missions.message='Boss mission not confirmed · Trying another boss';return missions.message
+   end
+   pending.tries+=1;pending.stage='accept';pending.at=now;network.quest_talk.Fire(entry.id)
+  elseif pending.stage=='accept'and now-pending.at>=.25 then
+   if running and mode=='boss'and state.quest().id==''then network.quest_accept.Fire(entry.id)end
+   pending.stage='wait';pending.at=now
+  elseif pending.stage=='wait'and now-pending.at>=2 then pending.stage='talk'end
+  missions.message='Accepting '..q.title..' mission';return missions.message
+ end
+end
 local function bossStep()
  local _,h=character()
  if not h or h.Health<=0 then bossTarget=nil;stopMove();return 'Waiting for respawn'end
@@ -1532,6 +1602,7 @@ local function bossStep()
   if nearest and not move(nearest+Vector3.new(0,cfg.distance,0),15)then return 'Going to selected boss area'end
   stopMove();return raidNotice or'Waiting for selected bosses to respawn'
  end
+ local missionWait=bossTimers.missions.ensure(enemy);if missionWait then return missionWait end
  if not hover(enemy)then return 'Moving to '..enemy.Name end
  local why=attackSelected();if why then return why end
  local health=enemy:FindFirstChildOfClass('Humanoid')
@@ -1953,6 +2024,7 @@ function api.setStatSelected(id,value)
  local valid=false;for _,stat in ipairs(progression.STATS)do if stat.id==id then valid=true;break end end
  assert(valid,'Unknown stat');cfg.statsSelection[id]=value==true and true or nil;save();paint()
 end
+function api.getBossMissionState()local m=bossTimers.missions;return {boss=m.boss,quest=m.quest,message=m.message,accepted=m.accepted,pending=m.pending and m.pending.stage,blocked=table.clone(m.blocked)}end
 function api.getRaidPlans()local plans={};for id in pairs(raidDefinitions)do plans[id]=raidPreparation(id)end;return plans end
 function api.getAutoStatsState()return {enabled=cfg.autoStats,selected=table.clone(cfg.statsSelection),message=autoStats.message,confirmed=autoStats.confirmed,pending=autoStats.pending~=nil}end
 function api.setPlayerESP(value)cfg.playerEsp=value==true;save();updateESP();paint()end
