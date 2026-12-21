@@ -1,4 +1,4 @@
--- ZoK | Shinobi Origins | r15
+-- ZoK | Shinobi Origins | r16
 local Players=game:GetService('Players')
 local RS=game:GetService('ReplicatedStorage')
 local Tags=game:GetService('CollectionService')
@@ -40,12 +40,12 @@ local aim=requireGame(client.aim)
 local abilities=requireGame(RS.shared.config.abilities)
 local kuromuRaid=requireGame(RS.shared.config.kuromu)
 local shukakoRaid=requireGame(RS.shared.config.shukako)
-local api={revision='r15'};env.ZoKShinobi=api
+local api={revision='r16'};env.ZoKShinobi=api
 local alive,running=true,false
 local mode='quest'
 local rankRequest
 local rankGoal
-local cfg={webhookUrl='',webhookEnabled=false,gameplayMode='Illegal',legitDistance=3.5,modeCEnabled=true,modeCLevel=0,modeZEnabled=true,modeZLevel=0,rank='D',autoChakra=false,bossSelection={},distance=7,weaponSlot=1,hideKey='RightAlt',autoLevel=false,airSkills=true,pvpTarget=0,playerEsp=false,autoStats=false,statsSelection={},autoSkills=false,manualAim=true,autoSusanoo=false,skills={E=true,R=true,T=true,G=true,V=true,B=true,['RMB+E']=true}}
+local cfg={equipmentPresets={},equipmentSlot=1,webhookUrl='',webhookEnabled=false,gameplayMode='Illegal',legitDistance=3.5,modeCEnabled=true,modeCLevel=0,modeZEnabled=true,modeZLevel=0,rank='D',autoChakra=false,bossSelection={},distance=7,weaponSlot=1,hideKey='RightAlt',autoLevel=false,airSkills=true,pvpTarget=0,playerEsp=false,autoStats=false,statsSelection={},autoSkills=false,manualAim=true,autoSusanoo=false,skills={E=true,R=true,T=true,G=true,V=true,B=true,['RMB+E']=true}}
 local connections={}
 local visualTweens={}
 -- Anti-AFK siempre activo mientras el Hub siga abierto.
@@ -81,6 +81,9 @@ local ranks={'F','E','D','C','B','A','S'}
 if persist then pcall(function()
  if not isfolder(folder)then makefolder(folder)end
  if isfile(file)then local saved=Http:JSONDecode(readfile(file));if table.find(ranks,saved.rank)then cfg.rank=saved.rank end;if type(saved.autoChakra)=='boolean'then cfg.autoChakra=saved.autoChakra end;if type(saved.autoLevel)=='boolean'then cfg.autoLevel=saved.autoLevel end;if type(saved.airSkills)=='boolean'then cfg.airSkills=saved.airSkills end
+  if type(saved.equipmentPresets)=='table'then for n=1,3 do local v=saved.equipmentPresets[tostring(n)];if type(v)=='table'and type(v.loadout)=='table'then cfg.equipmentPresets[tostring(n)]=v end end end
+  if type(saved.equipmentSlot)=='number'then cfg.equipmentSlot=math.clamp(math.floor(saved.equipmentSlot),1,3)end
+  if type(saved.farmEquipment)=='table'and type(saved.farmEquipment.loadout)=='table'then cfg.farmEquipment=saved.farmEquipment end
   if type(saved.webhookUrl)=='string'then cfg.webhookUrl=saved.webhookUrl end
   if type(saved.webhookEnabled)=='boolean'then cfg.webhookEnabled=saved.webhookEnabled end
   if type(saved.autoStats)=='boolean'then cfg.autoStats=saved.autoStats end
@@ -921,12 +924,120 @@ do
  end)
 end
 local skillCycle={index=0,last=0,message='OFF',casts=0,blocked={},count=0,history={},controller=requireGame(client.jutsus)}
+-- Presets por cuenta y copia de seguridad del equipo usado antes del farm.
+skillCycle.equipment={message='Ready',last=0,retryAfter=0}
+do
+ local eq=skillCycle.equipment
+ function eq.capture()
+  local p=state.profile();if not p then return end
+  local book=state.rolls().element
+  local snap={loadout={},outfit=p.outfit or'',cloak=p.cloak or'',weapon=p.weapon or'',bandana=p.bandana or'',looks=table.clone(p.looks or{}),bloodline=state.equipped_bloodline(),element=book.slots[book.selected],forms={}}
+  for n=1,9 do snap.loadout[n]=p.loadout[n]or''end
+  for _,key in ipairs({'modeCEnabled','modeZEnabled','modeCLevel','modeZLevel'})do snap.forms[key]=cfg[key]end
+  return snap
+ end
+ function eq.owned(p,id)
+  if id==''then return true end
+  for _,entry in ipairs(p.items or{})do if entry.id==id and(entry.count or 1)>0 then return true end end
+  return p.outfit==id or p.cloak==id or p.weapon==id or table.find(p.looks or{},id)~=nil
+ end
+ function eq.validate(snap)
+  local p=state.profile();if not p or type(snap)~='table'or type(snap.loadout)~='table'then return false,'Equipment unavailable'end
+  for slot=1,9 do local id=snap.loadout[slot]
+   if type(id)~='string'or #id>32 or(id~=''and(not abilities.get(id)or not table.find(p.learned or{},id)or not abilities.fits(slot,id)))then return false,'Unavailable skill in slot '..slot end
+  end
+  for _,key in ipairs({'outfit','cloak','weapon'})do
+   local id=snap[key];if type(id)~='string'or(id~=''and(not items.get(id)or not eq.owned(p,id)))then return false,'Unavailable equipment: '..key end
+  end
+  if type(snap.looks)~='table'then return false,'Invalid cosmetics'end
+  for _,id in ipairs(snap.looks or{})do if type(id)~='string'or not items.get(id)or not eq.owned(p,id)then return false,'Unavailable cosmetic'end end
+  if type(snap.looks)~='table'or type(snap.forms)~='table'then return false,'Invalid equipment preset'end
+  local rolls=state.rolls()
+  if snap.bloodline and snap.bloodline~=''and not table.find(rolls.bloodline.slots,snap.bloodline)and not(rolls.bloodline.has_bag and table.find(rolls.bloodline.bag,snap.bloodline))then return false,'Bloodline no longer available'end
+  if snap.element and snap.element~=''and not table.find(rolls.element.slots,snap.element)then return false,'Element no longer equipped'end
+  if type(snap.bandana)~='string'or #snap.bandana>8 then return false,'Invalid bandana'end
+  return true
+ end
+ function eq.operation(snap,p,rolls)
+  if snap.bloodline and snap.bloodline~=''and state.equipped_bloodline()~=snap.bloodline then
+   local slot=table.find(rolls.bloodline.slots,snap.bloodline)
+   if slot then return 'roll_select',{kind='bloodline',slot=slot}end
+   return 'equip_bloodline',snap.bloodline
+  end
+  if snap.element and snap.element~=''and rolls.element.slots[rolls.element.selected]~=snap.element then return 'roll_select',{kind='element',slot=table.find(rolls.element.slots,snap.element)}end
+  for _,key in ipairs({'outfit','cloak','weapon'})do
+   local wanted=snap[key]or'';local current=p[key]or''
+   if current~=wanted then return 'item_action',{id=wanted~=''and wanted or current,action=key=='weapon'and'equip'or'equip_stats'}end
+  end
+  for _,id in ipairs(p.looks or{})do if not table.find(snap.looks or{},id)then return 'item_action',{id=id,action='equip'}end end
+  for _,id in ipairs(snap.looks or{})do if not table.find(p.looks or{},id)then return 'item_action',{id=id,action='equip'}end end
+  if(p.bandana or'')~=(snap.bandana or'')then return 'bandana_wear',{spot=snap.bandana or''}end
+  for slot=1,8 do if(p.loadout[slot]or'')~=(snap.loadout[slot]or'')then return 'loadout_set',{slot=slot,ability=snap.loadout[slot]or''}end end
+ end
+ function eq.begin(snap,label,restore)
+  local ok,why=eq.validate(snap);if not ok then eq.message=why;eq.retryAfter=os.clock()+20;return false end
+  if eq.rotation then pcall(network.loadout_set.Fire,{slot=eq.rotation.slot,ability=snap.loadout[eq.rotation.slot]or''})end
+  eq.target=snap;eq.label=label;eq.restoring=restore;eq.pending=nil;eq.rotation=nil;eq.started=os.clock();eq.message='Applying equipment';return true
+ end
+ function eq.backup()
+  if not cfg.farmEquipment then cfg.farmEquipment=eq.capture();if cfg.farmEquipment then save()end end
+  return cfg.farmEquipment~=nil
+ end
+ function eq.rotate(skill)
+  local p=state.profile();if not p or eq.target then return false end
+  local slot=abilities.fits(2,skill.id)and 2 or 3
+  if p.loadout[slot]==skill.id then eq.rotation=nil;eq.message='Farm equipment active';return true end
+  local pending=eq.rotation
+  if pending then
+   if os.clock()-pending.at<2 then return false end
+   skillCycle.blocked[pending.id]=os.clock()+5;eq.rotation=nil;eq.message='Equip not confirmed · '..pending.id;return false
+  end
+  if not eq.backup()then return false end
+  eq.rotation={id=skill.id,slot=slot,at=os.clock()}
+  local ok=pcall(network.loadout_set.Fire,{slot=slot,ability=skill.id})
+  if not ok then eq.rotation=nil;skillCycle.blocked[skill.id]=os.clock()+5 end
+  eq.message='Equipping '..skill.id;return false
+ end
+ function eq.advance()
+  local now=os.clock();if now-eq.last<.15 then return end;eq.last=now
+  if not running and cfg.farmEquipment and not eq.target and now>=eq.retryAfter then eq.begin(cfg.farmEquipment,'Original equipment restored',true)end
+  if not eq.target then if not running then eq.rotation=nil end;return end
+  if skillCycle.controller.busy()or state.cast()or state.aiming()then eq.message='Waiting for skill to finish';return end
+  local p=state.profile();if not p then return end
+  local event,payload=eq.operation(eq.target,p,state.rolls())
+  if not event then
+   for key,value in pairs(eq.target.forms or{})do
+    if(key=='modeCEnabled'or key=='modeZEnabled')and type(value)=='boolean'then cfg[key]=value
+    elseif(key=='modeCLevel'or key=='modeZLevel')and type(value)=='number'then cfg[key]=math.clamp(math.floor(value),0,10)end
+   end
+   eq.message=eq.label or'Equipment loaded';if eq.restoring then cfg.farmEquipment=nil end
+   eq.target=nil;eq.pending=nil;eq.restoring=nil;eq.retryAfter=0;save();return
+  end
+  local signature=event..Http:JSONEncode(payload)
+  local pending=eq.pending
+  if pending and pending.signature==signature then
+   if now-pending.at<2 then return end
+   if pending.tries>=3 or event=='item_action'then eq.message='Equipment not confirmed';eq.target=nil;eq.pending=nil;eq.retryAfter=now+20;return end
+   pending.at=now;pending.tries+=1
+  else eq.pending={signature=signature,at=now,tries=1}end
+  local ok=pcall(network[event].Fire,payload)
+  eq.message=ok and'Applying equipment'or'Equipment request failed'
+ end
+ function eq.flush()
+  local snap=cfg.farmEquipment;if not snap then return end
+  local p=state.profile();if not p then return end
+  for slot=1,8 do if p.loadout[slot]~=snap.loadout[slot]then pcall(network.loadout_set.Fire,{slot=slot,ability=snap.loadout[slot]or''})end end
+ end
+ table.insert(connections,RunService.Heartbeat:Connect(function()
+  local ok,err=pcall(eq.advance);if not ok then eq.message='Equipment update failed'end
+  if eq.statusLabel then eq.statusLabel.Text=eq.message end
+ end))
+end
 function skillCycle.collect(profile)
- local result={};local seen={};local equipped={}
- for _,id in ipairs(profile and profile.loadout or{})do equipped[id]=true end
+ local result={};local seen={}
  for _,id in ipairs(profile and profile.learned or{})do
   local skill=abilities.get(id)
-  if skill and equipped[id]and not seen[id]and not abilities.MODES[id]and not abilities.ITEMS[id]and not abilities.OFF[id]and(abilities.fits(2,id)or abilities.fits(3,id))then
+  if skill and not seen[id]and not abilities.MODES[id]and not abilities.ITEMS[id]and not abilities.OFF[id]and(abilities.fits(2,id)or abilities.fits(3,id))then
    seen[id]=true;result[#result+1]=skill
   end
  end
@@ -966,7 +1077,14 @@ local function tryAutoSkill()
  local now=os.clock()
  if now-skillCycle.last<.05 or state.cast()or state.aiming()or chakra.charging()or travelModes.pending then return false end
  if skillCycle.controller.busy()then skillCycle.message='Finishing active skill';return false end
+ if skillCycle.equipment.target then skillCycle.message=skillCycle.equipment.message;return false end
  local learned=skillCycle.collect(state.profile());skillCycle.count=#learned
+ if skillCycle.equipment.rotation then
+  local pending=skillCycle.equipment.rotation;local definition=abilities.get(pending.id)
+  if not definition or not skillCycle.modeAllowed(pending.id)then skillCycle.equipment.rotation=nil
+  elseif not skillCycle.equipment.rotate(definition)then skillCycle.message=skillCycle.equipment.message;return false
+  else for n,entry in ipairs(learned)do if entry.id==pending.id then skillCycle.index=n-1;break end end end
+ end
  local anchor
  for _,skill in pairs(state.skills())do
   if skill and not abilities.MODES[skill.id]and not abilities.ITEMS[skill.id]then anchor=skill.id;break end
@@ -978,6 +1096,9 @@ local function tryAutoSkill()
   skillCycle.index=skillCycle.index%#learned+1
   local skill=learned[skillCycle.index]
   if skillCycle.priority(skill)==priority and skillCycle.modeAllowed(skill.id)and now>=(skillCycle.blocked[skill.id]or 0)and not state.held_cooldowns()[skill.id]and now>=(state.cooldowns()[skill.id]or 0)and state.player.chakra()>=state.skill_cost(skill)then
+   if not state.find_skill(skill.id)then
+    skillCycle.equipment.rotate(skill);skillCycle.message=skillCycle.equipment.message;return false
+   end
    if cfg.gameplayMode=='Legit'then route.ground.prepareSkill()end
    local accepted=farmCombatCall(function()
     if not skillCycle.modeAllowed(skill.id)then return false end
@@ -993,9 +1114,10 @@ local function tryAutoSkill()
   end
  end
  end
- skillCycle.message='Equipped · '..#learned..' skills';return false
+ skillCycle.message='All learned · '..#learned..' skills';return false
 end
 local function attackSelected()
+ if skillCycle.equipment.target then return skillCycle.equipment.message end
  if cfg.gameplayMode=='Legit'then
   local _,_,root=character();local ground=route.ground
   if ground.manual()then return 'Player control'end
@@ -1768,6 +1890,30 @@ function api.testWebhook(grade)
  dropWebhook.testing=true;dropWebhook.message='Simulation queued';return true
 end
 function api.getWebhookState()return {enabled=cfg.webhookEnabled,configured=dropWebhook.validUrl(cfg.webhookUrl),message=dropWebhook.message,sent=dropWebhook.sent}end
+function api.selectEquipmentSlot(slot)
+ assert(slot==1 or slot==2 or slot==3,'Choose slot 1, 2 or 3');cfg.equipmentSlot=slot;save()
+ if skillCycle.equipment.buttons then for n,b in ipairs(skillCycle.equipment.buttons)do b.BackgroundColor3=n==slot and Color3.fromRGB(103,61,153)or Color3.fromRGB(34,32,43)end end
+end
+function api.saveEquipmentPreset(slot)
+ slot=slot or cfg.equipmentSlot;assert(slot==1 or slot==2 or slot==3,'Choose slot 1, 2 or 3')
+ local eq=skillCycle.equipment
+ if running or eq.target or eq.rotation or cfg.farmEquipment then eq.message='Pause farm and wait for restoration before saving';return false end
+ local snap=eq.capture();if not snap then eq.message='Waiting for equipment';return false end
+ cfg.equipmentPresets[tostring(slot)]=snap;eq.message='Saved Slot '..slot;save();return true
+end
+function api.loadEquipmentPreset(slot)
+ slot=slot or cfg.equipmentSlot;assert(slot==1 or slot==2 or slot==3,'Choose slot 1, 2 or 3')
+ local eq=skillCycle.equipment;local snap=cfg.equipmentPresets[tostring(slot)]
+ if not snap then eq.message='Slot '..slot..' is empty';return false end
+ local valid,why=eq.validate(snap);if not valid then eq.message=why;return false end
+ running=false;cfg.autoSusanoo=false;perfect.release();tony.release();releaseModeCharge();stopMove()
+ if not eq.begin(snap,'Loaded Slot '..slot,false)then return false end
+ cfg.farmEquipment=nil;save();paint();return true
+end
+function api.getEquipmentPresetState()
+ local filled={};for n=1,3 do filled[n]=cfg.equipmentPresets[tostring(n)]~=nil end
+ return {selected=cfg.equipmentSlot,filled=filled,message=skillCycle.equipment.message,applying=skillCycle.equipment.target~=nil,backup=cfg.farmEquipment~=nil}
+end
 function api.setAutoSkills(value)cfg.autoSkills=value==true;skillCycle.message=cfg.autoSkills and'Ready'or'OFF';save();paint()end
 function api.setSkillSelected(key,value)assert(table.find(skillKeys,key),'Unknown skill key');cfg.skills[key]=value==true;save();paint()end
 function api.getAutoSkillsState()return {enabled=cfg.autoSkills,selected=table.clone(cfg.skills),message=skillCycle.message,attempts=skillCycle.casts,available=skillCycle.count,attemptHistory=table.clone(skillCycle.history)}end
@@ -1862,7 +2008,7 @@ function api.getAutoChakraState()return {enabled=cfg.autoChakra,current=state.pl
 function api.setAutoChakra(value)cfg.autoChakra=value==true;if not cfg.autoChakra then releaseAutoCharge();autoCharge.lastValue=nil;autoCharge.retryAfter=0 end;chakraStatus=cfg.autoChakra and'Ready'or'OFF';save();paint()end
 function api.getState()return {revision=api.revision,gameplayMode=cfg.gameplayMode,combatDistance=cfg.legitDistance,navigation=route.ground.status,autoSusanoo=running and mode=='tony',antiAfk=alive and antiAfk.enabled,airSkills=cfg.airSkills,travelModes=travelModes.message,modeBar=state.mode(),autoRank=running and mode=='rank',rankGoal=rankGoal,autoLevel=cfg.autoLevel,hideKey=cfg.hideKey,mode=mode,bossEnabled=running and mode=='boss',bossSelection=table.clone(cfg.bossSelection),bossTarget=bossTarget and bossTarget.Name,autoChakra=cfg.autoChakra,chakraStatus=chakraStatus,chakra=state.player.chakra(),chakraMax=state.player.chakra_max(),rank=cfg.rank,enabled=running,message=message,quest=state.quest(),destination=route.goal and tostring(route.goal),travelSpeed=cfg.gameplayMode=='Legit'and(route.ground.speed or 0)or route.speed,corrections=route.corrections,hoverHeight=cfg.distance,weaponSlot=cfg.weaponSlot,following=route.follow~=nil}end
 function api.destroy()
- alive=false;running=false;route.ground.destroy();for _,list in pairs(travelModes.levels)do for _,record in ipairs(list)do record.connection:Disconnect()end end;tony.release();perfect.release();pcall(releaseAutoCharge);manualAim.target=nil;if combat.attack==manualAim.attack then combat.attack=manualAim.originalAttack end;pvp.enabled=false;if aim.point==silentAimPoint then aim.point=originalAimPoint end;for _,connection in ipairs(pvpListConnections)do connection:Disconnect()end;if state.skill_gate==airSkillGate then state.skill_gate=originalSkillGate end;releaseModeCharge();stopMove();for _,connection in ipairs(connections)do connection:Disconnect()end
+ skillCycle.equipment.flush();alive=false;running=false;route.ground.destroy();for _,list in pairs(travelModes.levels)do for _,record in ipairs(list)do record.connection:Disconnect()end end;tony.release();perfect.release();pcall(releaseAutoCharge);manualAim.target=nil;if combat.attack==manualAim.attack then combat.attack=manualAim.originalAttack end;pvp.enabled=false;if aim.point==silentAimPoint then aim.point=originalAimPoint end;for _,connection in ipairs(pvpListConnections)do connection:Disconnect()end;if state.skill_gate==airSkillGate then state.skill_gate=originalSkillGate end;releaseModeCharge();stopMove();for _,connection in ipairs(connections)do connection:Disconnect()end
  for _,tween in ipairs(visualTweens)do tween:Cancel()end
  espGui:Destroy();table.clear(espRecords);gui:Destroy();if env.ZoKShinobi==api then env.ZoKShinobi=nil end
 end
@@ -1890,8 +2036,8 @@ table.insert(connections,bossToggle.Activated:Connect(function()api.setBossEnabl
 -- Pestanas del menu; la configuracion se comparte entre Quest y Boss.
 local pages={};local tabs={}
 for _,name in ipairs({'Farm','Farm Options','PvP','Stats','Others','Farm Settings'})do
- pages[name]=build((name=='Farm Options'or name=='Farm Settings')and'ScrollingFrame'or'Frame',panel,{Name=name,BackgroundTransparency=1,BorderSizePixel=0,Position=UDim2.fromOffset(0,40),Size=UDim2.new(1,0,0,350),Visible=name=='Farm'})
- if name=='Farm Options'or name=='Farm Settings'then pages[name].CanvasSize=UDim2.new();pages[name].AutomaticCanvasSize=Enum.AutomaticSize.Y;pages[name].ScrollBarThickness=3;pages[name].ScrollingDirection=Enum.ScrollingDirection.Y end
+ pages[name]=build((name=='Farm Options'or name=='Farm Settings'or name=='PvP')and'ScrollingFrame'or'Frame',panel,{Name=name,BackgroundTransparency=1,BorderSizePixel=0,Position=UDim2.fromOffset(0,40),Size=UDim2.new(1,0,0,350),Visible=name=='Farm'})
+ if name=='Farm Options'or name=='Farm Settings'or name=='PvP'then pages[name].CanvasSize=UDim2.new();pages[name].AutomaticCanvasSize=Enum.AutomaticSize.Y;pages[name].ScrollBarThickness=3;pages[name].ScrollingDirection=Enum.ScrollingDirection.Y end
 end
 pages.Quest=build('Frame',pages.Farm,{Name='Quest',BackgroundTransparency=1,Position=UDim2.fromOffset(0,40),Size=UDim2.new(1,0,1,-40),Visible=true})
 pages.Boss=build('Frame',pages.Farm,{Name='Boss',BackgroundTransparency=1,Position=UDim2.fromOffset(0,40),Size=UDim2.new(1,0,1,-40),Visible=false})
@@ -2001,11 +2147,27 @@ table.insert(connections,RunService.Heartbeat:Connect(function()
  if not pvp.enabled or os.clock()-pvpPaintAt<.25 then return end
  pvpPaintAt=os.clock();pvpPoint(player.Character,500,false);paint()
 end))
+do
+ local page=pages.PvP;local eq=skillCycle.equipment
+ build('TextLabel',page,{Text='Equipment Presets',Position=UDim2.fromOffset(18,347),Size=UDim2.new(1,-36,0,28),BackgroundTransparency=1,TextColor3=Color3.fromRGB(215,200,235),Font=Enum.Font.GothamBold,TextSize=14,TextXAlignment=Enum.TextXAlignment.Left})
+ eq.buttons={}
+ for n=1,3 do
+  local b=build('TextButton',page,{Text='Slot '..n,Position=UDim2.fromOffset(18+(n-1)*154,384),Size=UDim2.fromOffset(146,34),BackgroundColor3=cfg.equipmentSlot==n and Color3.fromRGB(103,61,153)or Color3.fromRGB(34,32,43),TextColor3=Color3.fromRGB(235,230,245),Font=Enum.Font.GothamBold,TextSize=13,BorderSizePixel=0})
+  build('UICorner',b,{CornerRadius=UDim.new(0,6)});eq.buttons[n]=b
+  table.insert(connections,b.Activated:Connect(function()api.selectEquipmentSlot(n)end))
+ end
+ for n,label in ipairs({'Save Slot','Load Slot'})do
+  local b=build('TextButton',page,{Text=label,Position=UDim2.fromOffset(18+(n-1)*231,430),Size=UDim2.fromOffset(223,36),BackgroundColor3=Color3.fromRGB(49,40,65),TextColor3=Color3.fromRGB(235,230,245),Font=Enum.Font.GothamBold,TextSize=13,BorderSizePixel=0})
+  build('UICorner',b,{CornerRadius=UDim.new(0,6)})
+  table.insert(connections,b.Activated:Connect(function()if n==1 then api.saveEquipmentPreset()else api.loadEquipmentPreset()end end))
+ end
+ eq.statusLabel=build('TextLabel',page,{Text='Ready',Position=UDim2.fromOffset(18,478),Size=UDim2.new(1,-36,0,44),BackgroundTransparency=1,TextColor3=Color3.fromRGB(195,180,215),Font=Enum.Font.Gotham,TextSize=12,TextWrapped=true,TextXAlignment=Enum.TextXAlignment.Left})
+end
 local skillPage=pages['Farm Options']
 skillsToggle=build('TextButton',skillPage,{Text='',Position=UDim2.fromOffset(18,51),Size=UDim2.new(1,-36,0,38),BackgroundColor3=Color3.fromRGB(103,61,153),TextColor3=Color3.fromRGB(235,230,245),Font=Enum.Font.GothamBold,TextSize=14,BorderSizePixel=0})
 build('UICorner',skillsToggle,{CornerRadius=UDim.new(0,6)})
 table.insert(connections,skillsToggle.Activated:Connect(function()api.setAutoSkills(not cfg.autoSkills)end))
-build('TextLabel',skillPage,{Text='Equipped combat skills',Position=UDim2.fromOffset(18,112),Size=UDim2.new(1,-36,0,38),BackgroundTransparency=1,TextColor3=Color3.fromRGB(215,200,235),Font=Enum.Font.GothamBold,TextSize=14})
+build('TextLabel',skillPage,{Text='All learned combat skills',Position=UDim2.fromOffset(18,112),Size=UDim2.new(1,-36,0,38),BackgroundTransparency=1,TextColor3=Color3.fromRGB(215,200,235),Font=Enum.Font.GothamBold,TextSize=14})
 skillsHint=build('TextLabel',skillPage,{Text='',Position=UDim2.fromOffset(18,219),Size=UDim2.new(1,-36,0,52),BackgroundTransparency=1,TextColor3=Color3.fromRGB(195,180,215),Font=Enum.Font.Gotham,TextSize=12,TextWrapped=true,TextXAlignment=Enum.TextXAlignment.Left})
 manualAimToggle=build('TextButton',skillPage,{Text='',Position=UDim2.fromOffset(18,535),Size=UDim2.fromOffset(223,38),BackgroundColor3=Color3.fromRGB(103,61,153),TextColor3=Color3.fromRGB(235,230,245),Font=Enum.Font.GothamBold,TextSize=14,BorderSizePixel=0})
 build('UICorner',manualAimToggle,{CornerRadius=UDim.new(0,6)})
