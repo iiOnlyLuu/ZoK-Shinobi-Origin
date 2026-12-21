@@ -1,4 +1,4 @@
--- ZoK | Shinobi Origins | r21
+-- ZoK | Shinobi Origins | r22
 local Players=game:GetService('Players')
 local RS=game:GetService('ReplicatedStorage')
 local Tags=game:GetService('CollectionService')
@@ -40,7 +40,7 @@ local aim=requireGame(client.aim)
 local abilities=requireGame(RS.shared.config.abilities)
 local kuromuRaid=requireGame(RS.shared.config.kuromu)
 local shukakoRaid=requireGame(RS.shared.config.shukako)
-local api={revision='r21'};env.ZoKShinobi=api
+local api={revision='r22'};env.ZoKShinobi=api
 local alive,running=true,false
 local mode='quest'
 local rankRequest
@@ -150,7 +150,9 @@ local function farmAimPoint(characterModel,maxDistance,ground)
  local target=farmAimTarget:FindFirstChild('HumanoidRootPart')or farmAimTarget.PrimaryPart
  local health=farmAimTarget:FindFirstChildOfClass('Humanoid');local _,_,root=character()
  if not root or not target or not health or health.Health<=0 then return end
- local point=target.Position;local range=type(maxDistance)=='number'and maxDistance or 500
+ local velocity=target.AssemblyLinearVelocity;local lead=velocity*.08
+ if lead.Magnitude>1.25 then lead=lead.Unit*1.25 end
+ local point=target.Position+lead;local range=type(maxDistance)=='number'and maxDistance or 500
  if ground then
   local params=RaycastParams.new();params.FilterType=Enum.RaycastFilterType.Exclude;params.FilterDescendantsInstances={player.Character,farmAimTarget};params.RespectCanCollide=true;params.IgnoreWater=true
   local hit=workspace:Raycast(point+Vector3.new(0,2,0),Vector3.new(0,-40,0),params)
@@ -530,7 +532,7 @@ do
 end
 local function stopMove()
  route.ground.reset();farmAimTarget=nil
- route.goal=nil;route.follow=nil;route.expected=nil
+ route.goal=nil;route.follow=nil;route.expected=nil;route.castEnemy=nil;route.castOffset=nil
  if route.velocity then route.velocity:Destroy();route.velocity=nil end
  if route.attachment then route.attachment:Destroy();route.attachment=nil end
  for part,value in pairs(route.collisions)do if part.Parent then part.CanCollide=value end end
@@ -549,13 +551,24 @@ local function move(destination,range)
  if cfg.gameplayMode=='Legit'then local delta=r.Position-destination;return Vector3.new(delta.X,0,delta.Z).Magnitude<=(range or 6)and math.abs(delta.Y)<6 end
  return(r.Position-destination).Magnitude<=(range or 6)
 end
+function route.combatPoint(target)
+ if cfg.autoSkills then
+  if route.castEnemy~=target then
+   local look=target.CFrame.LookVector;local flat=Vector3.new(look.X,0,look.Z)
+   route.castEnemy=target;route.castOffset=flat.Magnitude>.01 and-flat.Unit or Vector3.new(0,0,1)
+  end
+  return target.Position+route.castOffset*math.max(4,cfg.distance)
+ end
+ route.castEnemy=nil;route.castOffset=nil
+ return target.Position+Vector3.new(0,cfg.distance,0)
+end
 local function hover(enemy)
  local _,h,r=character();local root=enemy:FindFirstChild('HumanoidRootPart')or enemy.PrimaryPart
  if not r or not h or h.Health<=0 or not root then return false end
  farmAimTarget=enemy
  route.follow=root;route.updated=os.clock()
  if cfg.gameplayMode=='Legit'then route.ground.setEnemy(root);route.goal=route.ground.combatGoal(root,r);return route.ground.inCombat(r)or(route.ground.phase=='skills'and route.ground.skillRange(r))end
- route.goal=root.Position+Vector3.new(0,cfg.distance,0)
+ route.goal=route.combatPoint(root)
  return(r.Position-route.goal).Magnitude<=2
 end
 local function advance(dt)
@@ -567,7 +580,7 @@ local function advance(dt)
  if route.follow then
   local victim=route.follow.Parent;local health=victim and victim:FindFirstChildOfClass('Humanoid')
   if not victim or not health or health.Health<=0 then stopMove();return end
-  route.goal=route.follow.Position+Vector3.new(0,cfg.distance,0)
+  route.goal=route.combatPoint(route.follow)
  end
  if route.humanoid~=h then route.humanoid=h;route.autoRotate=h.AutoRotate;h.AutoRotate=false;h:Move(Vector3.zero)end
  for _,part in ipairs(c:GetDescendants())do if part:IsA('BasePart')then
@@ -588,7 +601,9 @@ local function advance(dt)
  local displacement=velocity*math.min(dt,.05)
  r.CFrame=r.CFrame+displacement;route.expected=r.Position
  route.velocity.VectorVelocity=Vector3.zero;r.AssemblyLinearVelocity=Vector3.zero;r.AssemblyAngularVelocity=Vector3.zero
- if route.follow and delta.Magnitude<15 then
+ if route.follow and route.castOffset and delta.Magnitude<15 then
+  if(route.follow.Position-r.Position).Magnitude>.1 then r.CFrame=CFrame.lookAt(r.Position,route.follow.Position)end
+ elseif route.follow and delta.Magnitude<15 then
   -- Acostado boca abajo: mira al enemigo desde arriba.
   local look=route.follow.CFrame.LookVector;local forward=Vector3.new(look.X,0,look.Z)
   if forward.Magnitude<.01 then forward=Vector3.new(0,0,-1)end
@@ -1103,12 +1118,8 @@ function skillCycle.modeAllowed(id)
  end
  return true
 end
--- Elementos primero; las armas arrojadizas quedan como respaldo.
-function skillCycle.priority(skill)
- local family=(skill.name or''):match('^(.-) ·')
- if family=='Fire'or family=='Lightning'or family=='Water'or family=='Wind'or family=='Earth'then return 0 end
- return abilities.THROWABLES[skill.id]and 2 or 1
-end
+-- Elementos y bloodlines comparten el mismo turno; las armas arrojadizas son respaldo.
+function skillCycle.priority(skill)return abilities.THROWABLES[skill.id]and 1 or 0 end
 -- Sostiene solo canalizaciones, mediante el estado nativo de pulsacion mantenida.
 skillCycle.hold={original=state.touch_held,active=false}
 do
@@ -1159,54 +1170,65 @@ do
  end))
 end
 local function tryAutoSkill()
- if not cfg.autoSkills then skillCycle.message='OFF';return false end
+ if not cfg.autoSkills then skillCycle.pending=nil;skillCycle.message='OFF';return false end
  if cfg.gameplayMode=='Legit'and route.ground.phase~='skills'then return false end
  if not running or not farmAimTarget or not route.follow then skillCycle.message='Waiting for target';return false end
  local now=os.clock()
  if now-skillCycle.last<.05 or state.cast()or state.aiming()or chakra.charging()or travelModes.pending then return false end
  if skillCycle.controller.busy()then skillCycle.message='Finishing active skill';return false end
- if skillCycle.equipment.target then skillCycle.message=skillCycle.equipment.message;return false end
- local learned=skillCycle.collect(state.profile());skillCycle.count=#learned
- if skillCycle.equipment.rotation then
-  local pending=skillCycle.equipment.rotation;local definition=abilities.get(pending.id)
-  if not definition or not skillCycle.modeAllowed(pending.id)then skillCycle.equipment.rotation=nil
-  elseif not skillCycle.equipment.rotate(definition)then skillCycle.message=skillCycle.equipment.message;return false
-  else for n,entry in ipairs(learned)do if entry.id==pending.id then skillCycle.index=n-1;break end end end
+ local eq=skillCycle.equipment
+ if eq.target then skillCycle.message=eq.message;return false end
+ local profile=state.profile();if not profile then skillCycle.message='Waiting for skills';return false end
+ local learned=skillCycle.collect(profile);skillCycle.count=#learned
+ local function ready(skill)
+  return skillCycle.modeAllowed(skill.id)and now>=(skillCycle.blocked[skill.id]or 0)and not state.held_cooldowns()[skill.id]and now>=(state.cooldowns()[skill.id]or 0)and state.player.chakra()>=state.skill_cost(skill)
  end
- local anchor
- for _,skill in pairs(state.skills())do
-  if skill and not abilities.MODES[skill.id]and not abilities.ITEMS[skill.id]then anchor=skill.id;break end
+ local pending=skillCycle.pending
+ if pending and(not ready(pending.skill)or not table.find(profile.learned,pending.skill.id))then
+  if eq.rotation and eq.rotation.id==pending.skill.id then eq.rotation=nil end
+  skillCycle.pending=nil;pending=nil
  end
- if type(state.cast_through)~='function'then skillCycle.message='Native casting unavailable';return false end
- if not anchor then skillCycle.message='No equipped skill for native casting';return false end
- for priority=0,2 do
- for _=1,#learned do
-  skillCycle.index=skillCycle.index%#learned+1
-  local skill=learned[skillCycle.index]
-  if skillCycle.priority(skill)==priority and skillCycle.modeAllowed(skill.id)and now>=(skillCycle.blocked[skill.id]or 0)and not state.held_cooldowns()[skill.id]and now>=(state.cooldowns()[skill.id]or 0)and state.player.chakra()>=state.skill_cost(skill)then
-   if not state.find_skill(skill.id)then
-    skillCycle.equipment.rotate(skill);skillCycle.message=skillCycle.equipment.message;return false
+ if not pending then
+  for priority=0,1 do
+   for _=1,#learned do
+    skillCycle.index=skillCycle.index%#learned+1
+    local skill=learned[skillCycle.index]
+    if skillCycle.priority(skill)==priority and ready(skill)then
+     pending={skill=skill,at=now,retries=0};skillCycle.pending=pending;break
+    end
    end
-   if cfg.gameplayMode=='Legit'then route.ground.prepareSkill()end
-   local accepted=farmCombatCall(function()
-    if not skillCycle.modeAllowed(skill.id)then return false end
-    if state.skill_gate and state.skill_gate(skill.id)=='refuse'then return false end
-    skillCycle.hold.begin(skill.id)
-    local ok,result=pcall(state.cast_through,skill.id,anchor)
-    if not ok or not result then skillCycle.hold.active=false end
-    if not ok then error(result,0)end
-    return result
-   end)
-   if accepted then
-    skillCycle.last=now;skillCycle.casts+=1;skillCycle.history[skill.id]=(skillCycle.history[skill.id]or 0)+1
-    skillCycle.blocked[skill.id]=now+state.skill_cooldown(skill)
-    skillCycle.message='Requested '..skill.id;return true
-   end
-   skillCycle.blocked[skill.id]=now+.25
+   if pending then break end
   end
  end
+ if not pending then skillCycle.message='Waiting for a ready damage skill';return false end
+ local skill=pending.skill
+ if not state.find_skill(skill.id)then
+  eq.rotate(skill);skillCycle.message=eq.message
+  if now-pending.at>3 then skillCycle.blocked[skill.id]=now+3;skillCycle.pending=nil;eq.rotation=nil end
+  return false
  end
- skillCycle.message='All learned · '..#learned..' skills';return false
+ -- La confirmacion de equipo no cambia el turno pendiente ni inicia otro cambio de slot.
+ if eq.rotation and eq.rotation.id==skill.id then eq.rotation=nil end
+ if combat.locked()then skillCycle.message='Waiting for melee recovery';return false end
+ if cfg.gameplayMode=='Legit'then route.ground.prepareSkill()end
+ if now<(pending.retryAt or 0)then return false end
+ local accepted=farmCombatCall(function()
+  if not skillCycle.modeAllowed(skill.id)then return false end
+  if state.skill_gate and state.skill_gate(skill.id)=='refuse'then return false end
+  skillCycle.hold.begin(skill.id)
+  local ok,result=pcall(state.cast_through,skill.id,skill.id)
+  if not ok or not result then skillCycle.hold.active=false end
+  if not ok then error(result,0)end
+  return result
+ end)
+ if accepted then
+  skillCycle.last=now;skillCycle.casts+=1;skillCycle.history[skill.id]=(skillCycle.history[skill.id]or 0)+1
+  skillCycle.blocked[skill.id]=now+state.skill_cooldown(skill);skillCycle.pending=nil
+  skillCycle.message='Requested '..skill.id;return true
+ end
+ pending.retries+=1;pending.retryAt=now+.1;skillCycle.message='Preparing '..skill.id
+ if pending.retries>=3 then skillCycle.blocked[skill.id]=now+1;skillCycle.pending=nil end
+ return false
 end
 local function attackSelected()
  if skillCycle.equipment.target then return skillCycle.equipment.message end
@@ -1222,6 +1244,7 @@ local function attackSelected()
  end
  if state.cast()or state.aiming()then return 'Waiting for skill'end
  if cfg.gameplayMode~='Legit'and tryAutoSkill()then return skillCycle.message end
+ if cfg.autoSkills and skillCycle.pending then return skillCycle.message end
  -- Susanoo usa su propio melee y el cliente rechaza equipar armas mientras esta activo.
  local transformedMelee=state.suzanu_on()
  if cfg.weaponSlot==2 and not transformedMelee then
@@ -2086,7 +2109,7 @@ function api.getEquipmentPresetState()
 end
 function api.setAutoSkills(value)cfg.autoSkills=value==true;skillCycle.message=cfg.autoSkills and'Ready'or'OFF';save();paint()end
 function api.setSkillSelected(key,value)assert(table.find(skillKeys,key),'Unknown skill key');cfg.skills[key]=value==true;save();paint()end
-function api.getAutoSkillsState()return {enabled=cfg.autoSkills,selected=table.clone(cfg.skills),message=skillCycle.message,attempts=skillCycle.casts,available=skillCycle.count,attemptHistory=table.clone(skillCycle.history),holding=skillCycle.hold.valid()and skillCycle.hold.id or nil}end
+function api.getAutoSkillsState()return {enabled=cfg.autoSkills,selected=table.clone(cfg.skills),message=skillCycle.message,pending=skillCycle.pending and skillCycle.pending.skill.id,attempts=skillCycle.casts,available=skillCycle.count,attemptHistory=table.clone(skillCycle.history),holding=skillCycle.hold.valid()and skillCycle.hold.id or nil}end
 function api.setPvPTarget(userId)
  assert(type(userId)=='number'and userId>0 and userId==math.floor(userId),'Invalid UserId')
  assert(userId~=player.UserId,'Choose another player')
