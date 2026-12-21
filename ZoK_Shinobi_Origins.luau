@@ -1,4 +1,4 @@
--- ZoK | Shinobi Origins | r18
+-- ZoK | Shinobi Origins | r19
 local Players=game:GetService('Players')
 local RS=game:GetService('ReplicatedStorage')
 local Tags=game:GetService('CollectionService')
@@ -40,7 +40,7 @@ local aim=requireGame(client.aim)
 local abilities=requireGame(RS.shared.config.abilities)
 local kuromuRaid=requireGame(RS.shared.config.kuromu)
 local shukakoRaid=requireGame(RS.shared.config.shukako)
-local api={revision='r18'};env.ZoKShinobi=api
+local api={revision='r19'};env.ZoKShinobi=api
 local alive,running=true,false
 local mode='quest'
 local rankRequest
@@ -1052,11 +1052,25 @@ do
   if eq.statusLabel then eq.statusLabel.Text=eq.message end
  end))
 end
+-- Solo ataques con dano configurado; omite vuelo, defensas y contraataques reactivos.
+function skillCycle.offensive(id)
+ if abilities.THROWABLES[id]then return true end
+ if id=='counter_illusion'then return false end
+ local definition=jutsus.get(id);if not definition then return false end
+ local function damaging(t)
+  for key,value in pairs(t)do
+   if type(value)=='table'then if damaging(value)then return true end
+   elseif type(value)=='number'and value>0 and(key=='damage'or key=='tick_damage'or key=='hit_damage'or key=='burst_damage'or key=='repeat_damage'or key=='damage_per_second'or key=='explode_damage')then return true end
+  end
+  return false
+ end
+ return damaging(definition)
+end
 function skillCycle.collect(profile)
  local result={};local seen={}
  for _,id in ipairs(profile and profile.learned or{})do
   local skill=abilities.get(id)
-  if skill and not seen[id]and not abilities.MODES[id]and not abilities.ITEMS[id]and not abilities.OFF[id]and(abilities.fits(2,id)or abilities.fits(3,id))then
+  if skill and skillCycle.offensive(id)and not seen[id]and not abilities.MODES[id]and not abilities.ITEMS[id]and not abilities.OFF[id]and(abilities.fits(2,id)or abilities.fits(3,id))then
    seen[id]=true;result[#result+1]=skill
   end
  end
@@ -1102,16 +1116,28 @@ do
   end
   return 0
  end
+ function hold.otherReady()
+  local now=os.clock()
+  if now<(hold.switchAt or math.huge)then return false end
+  for _,skill in ipairs(skillCycle.collect(state.profile()))do
+   if skill.id~=hold.id and skillCycle.modeAllowed(skill.id)and now>=(skillCycle.blocked[skill.id]or 0)and not state.held_cooldowns()[skill.id]and now>=(state.cooldowns()[skill.id]or 0)and state.player.chakra()>=state.skill_cost(skill)then return true end
+  end
+  return false
+ end
  function hold.valid()
   if not hold.active or not alive or not running or not cfg.autoSkills or os.clock()>=hold.untilAt or farmAimTarget~=hold.target then return false end
   local _,h=character();local victim=hold.target and hold.target:FindFirstChildOfClass('Humanoid')
   if not h or h.Health<=0 or not victim or victim.Health<=0 then return false end
   if cfg.gameplayMode=='Legit'and route.ground.manual()then return false end
+  if hold.otherReady()then return false end
   return true
  end
  function hold.begin(id)
   local seconds=hold.duration(id)
   hold.active=seconds>0;hold.id=id;hold.target=farmAimTarget;hold.untilAt=os.clock()+seconds
+  local definition=jutsus.get(id)or{};local startup=0
+  for _,v in pairs(definition)do if type(v)=='table'then startup=math.max(startup,v.fire_at_seconds or v.charge_seconds or v.windup_seconds or 0)end end
+  hold.switchAt=os.clock()+math.min(seconds,startup+2)
  end
  hold.callback=function(...)
   if hold.valid()then return true end
@@ -2252,13 +2278,13 @@ do
   caption.Text='Slot '..cfg.equipmentSlot..(snap and' · Saved equipment'or' · Empty')
  end
  eq.renderPreview()
- eq.statusLabel=build('TextLabel',page,{Text='Ready',Position=UDim2.fromOffset(18,660),Size=UDim2.new(1,-36,0,44),BackgroundTransparency=1,TextColor3=Color3.fromRGB(195,180,215),Font=Enum.Font.Gotham,TextSize=12,TextWrapped=true,TextXAlignment=Enum.TextXAlignment.Left})
+ eq.statusLabel=build('TextLabel',page,{Text='Ready',Position=UDim2.fromOffset(18,650),Size=UDim2.new(1,-36,0,28),BackgroundTransparency=1,TextColor3=Color3.fromRGB(195,180,215),Font=Enum.Font.Gotham,TextSize=12,TextWrapped=true,TextXAlignment=Enum.TextXAlignment.Left})
 end
 local skillPage=pages['Farm Options']
 skillsToggle=build('TextButton',skillPage,{Text='',Position=UDim2.fromOffset(18,51),Size=UDim2.new(1,-36,0,38),BackgroundColor3=Color3.fromRGB(103,61,153),TextColor3=Color3.fromRGB(235,230,245),Font=Enum.Font.GothamBold,TextSize=14,BorderSizePixel=0})
 build('UICorner',skillsToggle,{CornerRadius=UDim.new(0,6)})
 table.insert(connections,skillsToggle.Activated:Connect(function()api.setAutoSkills(not cfg.autoSkills)end))
-build('TextLabel',skillPage,{Text='All learned combat skills',Position=UDim2.fromOffset(18,112),Size=UDim2.new(1,-36,0,38),BackgroundTransparency=1,TextColor3=Color3.fromRGB(215,200,235),Font=Enum.Font.GothamBold,TextSize=14})
+build('TextLabel',skillPage,{Text='Damage skills only',Position=UDim2.fromOffset(18,112),Size=UDim2.new(1,-36,0,38),BackgroundTransparency=1,TextColor3=Color3.fromRGB(215,200,235),Font=Enum.Font.GothamBold,TextSize=14})
 skillsHint=build('TextLabel',skillPage,{Text='',Position=UDim2.fromOffset(18,219),Size=UDim2.new(1,-36,0,52),BackgroundTransparency=1,TextColor3=Color3.fromRGB(195,180,215),Font=Enum.Font.Gotham,TextSize=12,TextWrapped=true,TextXAlignment=Enum.TextXAlignment.Left})
 manualAimToggle=build('TextButton',skillPage,{Text='',Position=UDim2.fromOffset(18,535),Size=UDim2.fromOffset(223,38),BackgroundColor3=Color3.fromRGB(103,61,153),TextColor3=Color3.fromRGB(235,230,245),Font=Enum.Font.GothamBold,TextSize=14,BorderSizePixel=0})
 build('UICorner',manualAimToggle,{CornerRadius=UDim.new(0,6)})
