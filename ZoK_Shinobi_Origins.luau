@@ -1,4 +1,4 @@
--- ZoK | Shinobi Origins | r25
+-- ZoK | Shinobi Origins | r28
 local Players=game:GetService('Players')
 local RS=game:GetService('ReplicatedStorage')
 local Tags=game:GetService('CollectionService')
@@ -40,7 +40,8 @@ local aim=requireGame(client.aim)
 local abilities=requireGame(RS.shared.config.abilities)
 local kuromuRaid=requireGame(RS.shared.config.kuromu)
 local shukakoRaid=requireGame(RS.shared.config.shukako)
-local api={revision='r27'};env.ZoKShinobi=api
+local api={revision='r28'};env.ZoKShinobi=api
+api.titleTracker={config=requireGame(RS.shared.config.titles),rows={}}
 local alive,running=true,false
 local mode='quest'
 local rankRequest
@@ -2001,6 +2002,24 @@ do
   for key,list in pairs(travelModes.levels)do for _,record in ipairs(list)do record.button.BackgroundColor3=cfg['mode'..key..'Level']==record.level and Color3.fromRGB(103,61,153)or Color3.fromRGB(34,32,43)end end
  end
 end
+-- El orden, los requisitos y los desbloqueos proceden de la lista y estado originales.
+function api.titleTracker.snapshot()
+ local data=state.titles();local rows={};local unlocked=0
+ for _,category in ipairs(api.titleTracker.config.CATEGORIES)do
+  for _,definition in ipairs(api.titleTracker.config.LIST)do if definition.category==category.id then
+   local owned=data.owned and data.owned[definition.id]==true
+   local current
+   if definition.need=='hours'then current=type(data.play_seconds)=='number'and data.play_seconds/3600 or nil
+   elseif table.find({'missions','s_rank','bosses','beasts'},definition.need)then current=data[definition.need]end
+   local soon=api.titleTracker.config.soon(definition)
+   if soon then current=nil end
+   if owned then unlocked+=1 end
+   rows[#rows+1]={id=definition.id,name=definition.name,category=category.id,requirement=api.titleTracker.config.need_text(definition),unlocked=owned,current=current,goal=definition.count,soon=soon,equipped=table.find(data.slots or{},definition.id)~=nil,shown=data.shown==definition.id}
+  end end
+ end
+ return {unlocked=unlocked,total=#rows,rows=rows}
+end
+function api.getTitlesProgress()return api.titleTracker.snapshot()end
 local function paint()
  travelModes.paint()
  for name,button in pairs(route.ground.modeButtons)do button.BackgroundColor3=cfg.gameplayMode==name and Color3.fromRGB(103,61,153)or Color3.fromRGB(34,32,43)end
@@ -2232,9 +2251,9 @@ build('UICorner',bossToggle,{CornerRadius=UDim.new(0,6)})
 table.insert(connections,bossToggle.Activated:Connect(function()api.setBossEnabled(not(running and mode=='boss'))end))
 -- Pestanas del menu; la configuracion se comparte entre Quest y Boss.
 local pages={};local tabs={}
-for _,name in ipairs({'Farm','Farm Options','PvP','Stats','Others','Farm Settings'})do
- pages[name]=build((name=='Farm Options'or name=='Farm Settings'or name=='PvP')and'ScrollingFrame'or'Frame',panel,{Name=name,BackgroundTransparency=1,BorderSizePixel=0,Position=UDim2.fromOffset(0,40),Size=UDim2.new(1,0,0,350),Visible=name=='Farm'})
- if name=='Farm Options'or name=='Farm Settings'or name=='PvP'then pages[name].CanvasSize=UDim2.new();pages[name].AutomaticCanvasSize=Enum.AutomaticSize.Y;pages[name].ScrollBarThickness=3;pages[name].ScrollingDirection=Enum.ScrollingDirection.Y end
+for _,name in ipairs({'Farm','Farm Options','PvP','Stats','Titles','Others','Farm Settings'})do
+ pages[name]=build((name=='Farm Options'or name=='Farm Settings'or name=='PvP'or name=='Titles')and'ScrollingFrame'or'Frame',panel,{Name=name,BackgroundTransparency=1,BorderSizePixel=0,Position=UDim2.fromOffset(0,40),Size=UDim2.new(1,0,0,350),Visible=name=='Farm'})
+ if name=='Farm Options'or name=='Farm Settings'or name=='PvP'or name=='Titles'then pages[name].CanvasSize=UDim2.new();pages[name].AutomaticCanvasSize=Enum.AutomaticSize.Y;pages[name].ScrollBarThickness=3;pages[name].ScrollingDirection=Enum.ScrollingDirection.Y end
 end
 pages.Quest=build('Frame',pages.Farm,{Name='Quest',BackgroundTransparency=1,Position=UDim2.fromOffset(0,40),Size=UDim2.new(1,0,1,-40),Visible=true})
 pages.Boss=build('Frame',pages.Farm,{Name='Boss',BackgroundTransparency=1,Position=UDim2.fromOffset(0,40),Size=UDim2.new(1,0,1,-40),Visible=false})
@@ -2265,7 +2284,7 @@ end
 chakraButton.Parent=pages['Farm Settings'];chakraButton.Position=UDim2.fromOffset(18,155)
 local navigationBar=build('ScrollingFrame',panel,{Name='Navigation',Position=UDim2.fromOffset(18,48),Size=UDim2.new(1,-36,0,33),CanvasSize=UDim2.new(),AutomaticCanvasSize=Enum.AutomaticSize.X,ScrollingDirection=Enum.ScrollingDirection.X,ScrollBarThickness=2,BackgroundTransparency=1,BorderSizePixel=0})
 build('UIListLayout',navigationBar,{FillDirection=Enum.FillDirection.Horizontal,Padding=UDim.new(0,3),SortOrder=Enum.SortOrder.LayoutOrder})
-for i,name in ipairs({'Farm','Farm Options','PvP','Stats','Others','Farm Settings'})do
+for i,name in ipairs({'Farm','Farm Options','PvP','Stats','Titles','Others','Farm Settings'})do
  local button=build('TextButton',navigationBar,{Text=name=='Farm Settings'and'Settings'or name,LayoutOrder=i,Size=UDim2.fromOffset(name=='Farm Options'and 95 or 68,30),BackgroundColor3=Color3.fromRGB(34,32,43),TextColor3=Color3.fromRGB(235,230,245),Font=Enum.Font.GothamBold,TextSize=12,BorderSizePixel=0})
  build('UICorner',button,{CornerRadius=UDim.new(0,6)});tabs[name]=button
  table.insert(connections,button.Activated:Connect(function()
@@ -2390,6 +2409,52 @@ do
  eq.renderPreview()
  eq.statusLabel=build('TextLabel',page,{Text='Ready',Position=UDim2.fromOffset(18,650),Size=UDim2.new(1,-36,0,28),BackgroundTransparency=1,TextColor3=Color3.fromRGB(195,180,215),Font=Enum.Font.Gotham,TextSize=12,TextWrapped=true,TextXAlignment=Enum.TextXAlignment.Left})
 end
+;(function()
+ local page=pages.Titles
+ local summary=build('TextLabel',page,{Name='TitlesSummary',Text='',Position=UDim2.fromOffset(18,51),Size=UDim2.new(1,-36,0,30),BackgroundTransparency=1,TextColor3=Color3.fromRGB(225,212,245),Font=Enum.Font.GothamBold,TextSize=15,TextXAlignment=Enum.TextXAlignment.Left})
+ local list=build('Frame',page,{Name='OriginalTitleList',Position=UDim2.fromOffset(18,90),Size=UDim2.new(1,-40,0,0),AutomaticSize=Enum.AutomaticSize.Y,BackgroundTransparency=1})
+ build('UIListLayout',list,{Padding=UDim.new(0,8),SortOrder=Enum.SortOrder.LayoutOrder})
+ local order=0
+ for _,category in ipairs(api.titleTracker.config.CATEGORIES)do
+  order+=1
+  build('TextLabel',list,{Name='Category_'..category.id,LayoutOrder=order,Text=category.label,Size=UDim2.new(1,0,0,27),BackgroundTransparency=1,TextColor3=Color3.fromRGB(175,140,222),Font=Enum.Font.GothamBold,TextSize=13,TextXAlignment=Enum.TextXAlignment.Left})
+  for _,definition in ipairs(api.titleTracker.config.LIST)do if definition.category==category.id then
+   order+=1
+   local color=api.titleTracker.config.tier(definition).color
+   local row=build('Frame',list,{Name='Title_'..definition.id,LayoutOrder=order,Size=UDim2.new(1,0,0,0),AutomaticSize=Enum.AutomaticSize.Y,BackgroundColor3=Color3.fromRGB(28,25,35),BorderSizePixel=0})
+   build('UICorner',row,{CornerRadius=UDim.new(0,7)})
+   build('UIPadding',row,{PaddingTop=UDim.new(0,9),PaddingBottom=UDim.new(0,9),PaddingLeft=UDim.new(0,10),PaddingRight=UDim.new(0,10)})
+   build('UIListLayout',row,{Padding=UDim.new(0,4),SortOrder=Enum.SortOrder.LayoutOrder})
+   local function label(name,text,size,index,tint)
+    return build('TextLabel',row,{Name=name,Text=text,LayoutOrder=index,Size=UDim2.new(1,0,0,size+3),AutomaticSize=Enum.AutomaticSize.Y,BackgroundTransparency=1,TextColor3=tint,Font=Enum.Font.Gotham,TextSize=size,TextWrapped=true,TextXAlignment=Enum.TextXAlignment.Left,TextYAlignment=Enum.TextYAlignment.Top})
+   end
+   local name=label('TitleName',definition.name,14,1,color);name.Font=Enum.Font.GothamBold
+   local status=label('Status','',11,2,Color3.fromRGB(205,194,220))
+   label('Requirement',api.titleTracker.config.need_text(definition),12,3,Color3.fromRGB(225,221,232))
+   local progress=label('Progress','',11,4,Color3.fromRGB(185,175,200))
+   local track=build('Frame',row,{Name='ProgressTrack',LayoutOrder=5,Size=UDim2.new(1,0,0,4),BackgroundColor3=Color3.fromRGB(50,45,60),BorderSizePixel=0})
+   local fill=build('Frame',track,{Name='Fill',Size=UDim2.fromScale(0,1),BackgroundColor3=color,BorderSizePixel=0})
+   api.titleTracker.rows[definition.id]={status=status,progress=progress,track=track,fill=fill}
+  end end
+ end
+ function api.titleTracker.render()
+  local snapshot=api.titleTracker.snapshot();summary.Text='Titles '..snapshot.unlocked..' / '..snapshot.total
+  for _,entry in ipairs(snapshot.rows)do
+   local row=api.titleTracker.rows[entry.id]
+   row.status.Text=entry.unlocked and(entry.equipped and'UNLOCKED · EQUIPPED'or'UNLOCKED')or'LOCKED'
+   if entry.shown then row.status.Text..=' · SHOWN'end
+   row.track.Visible=type(entry.current)=='number'and type(entry.goal)=='number'and entry.goal>0
+   if row.track.Visible then
+    local current=entry.current;local display=entry.category=='time'and string.format('%.2f',current)or tostring(math.floor(current))
+    row.progress.Text=display..' / '..entry.goal..(entry.category=='time'and' hours'or'')
+    row.fill.Size=UDim2.fromScale(math.clamp(current/entry.goal,0,1),1)
+   else row.progress.Text=entry.soon and api.titleTracker.config.ARENA_SOON or''end
+   row.progress.Visible=row.progress.Text~=''
+  end
+ end
+ api.titleTracker.render()
+ task.spawn(function()while alive do task.wait(1);if alive then pcall(api.titleTracker.render)end end end)
+end)()
 local skillPage=pages['Farm Options']
 skillsToggle=build('TextButton',skillPage,{Text='',Position=UDim2.fromOffset(18,51),Size=UDim2.new(1,-36,0,38),BackgroundColor3=Color3.fromRGB(103,61,153),TextColor3=Color3.fromRGB(235,230,245),Font=Enum.Font.GothamBold,TextSize=14,BorderSizePixel=0})
 build('UICorner',skillsToggle,{CornerRadius=UDim.new(0,6)})
@@ -2481,7 +2546,7 @@ for _,zone in ipairs(Tags:GetTagged('quest_spawn'))do watchBossZone(zone)end
 table.insert(connections,Tags:GetInstanceAddedSignal('quest_spawn'):Connect(watchBossZone))
 -- Cabecera y pie fijos; el contenido nunca se dibuja encima de ellos.
 ;(function()
- for _,name in ipairs({'Farm','Farm Options','PvP','Stats','Others','Farm Settings'})do
+ for _,name in ipairs({'Farm','Farm Options','PvP','Stats','Titles','Others','Farm Settings'})do
   local page=pages[name]
   page.Position=UDim2.fromOffset(0,86);page.Size=UDim2.new(1,0,0,314);page.ClipsDescendants=true
   for _,child in ipairs(page:GetChildren())do
