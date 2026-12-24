@@ -1,4 +1,4 @@
--- ZoK | Shinobi Origins | r30
+-- ZoK | Shinobi Origins | r31
 local Players=game:GetService('Players')
 local RS=game:GetService('ReplicatedStorage')
 local Tags=game:GetService('CollectionService')
@@ -8,7 +8,7 @@ local TweenService=game:GetService('TweenService')
 local player=Players.LocalPlayer
 assert(game.GameId==10773435967,'Shinobi Origins only')
 local env=getgenv and getgenv()or _G
-if env.ZoKShinobi then env.ZoKShinobi.destroy()end
+
 local function requireGame(module)
  local identity=getthreadidentity();setthreadidentity(2)
  local ok,value=pcall(require,module);setthreadidentity(identity)
@@ -40,8 +40,10 @@ local aim=requireGame(client.aim)
 local abilities=requireGame(RS.shared.config.abilities)
 local kuromuRaid=requireGame(RS.shared.config.kuromu)
 local shukakoRaid=requireGame(RS.shared.config.shukako)
-local api={revision='r30'};env.ZoKShinobi=api
+local api={revision='r31'}
 api.titleTracker={config=requireGame(RS.shared.config.titles),rows={}}
+if env.ZoKShinobi then env.ZoKShinobi.destroy()end
+env.ZoKShinobi=api
 local alive,running=true,false
 local mode='quest'
 local rankRequest
@@ -392,13 +394,14 @@ do
   if ground.phase~='approach'and not visibleRange(root,35)then phase('approach',0)end
   if ground.phase=='approach'then
    if not inCombat(root)then
-    if cfg.autoSkills and visibleRange(root,35)then phase('skills',2)else return false end
+    if cfg.autoSkills and visibleRange(root,35) and ground.hasSkill()then phase('skills',2)else return false end
    else phase('melee',1.2+math.random()*.8)end
   end
   if animate.sprint_on()then animate.toggle_sprint()end
   ground.direction=nil
   if ground.phase=='melee'then
    if not inCombat(root)then phase('approach',0);return false end
+   if os.clock()>=ground.phaseUntil and not(cfg.autoSkills and ground.hasSkill and ground.hasSkill())then ground.phaseUntil=os.clock()+.25 end
    if os.clock()>=ground.phaseUntil then phase('retreat',1.2);ground.retreatDistance=8+math.random()*3
    else
     if os.clock()<(ground.strafeUntil or 0)and safeStep(root,ground.side)then keys(false,ground.side=='A',false,ground.side=='D')else halt()end
@@ -413,7 +416,7 @@ do
   end
   if ground.phase=='skills'then
    halt();ground.status='Ranged skills'
-   if os.clock()>=ground.phaseUntil then phase('approach',0);return false end
+   if not state.cast() and not state.aiming() and (os.clock()>=ground.phaseUntil or not cfg.autoSkills or not ground.hasSkill())then phase('approach',0);return false end
    return true
   end
   return false
@@ -1173,6 +1176,20 @@ do
   if hold.active and(not hold.valid()or(not state.cast()and not skillCycle.controller.busy()))then hold.active=false end
  end))
 end
+function skillCycle.ready(skill,now)
+  return skillCycle.modeAllowed(skill.id)and now>=(skillCycle.blocked[skill.id]or 0)and not state.held_cooldowns()[skill.id]and now>=(state.cooldowns()[skill.id]or 0)and state.player.chakra()>=state.skill_cost(skill)
+ end
+function route.ground.hasSkill()
+ local now=os.clock()
+ if now<(skillCycle.checkAfter or 0)then return skillCycle.available end
+ skillCycle.checkAfter=now+.08;skillCycle.available=false
+ local profile=state.profile()
+ if not profile then return false end
+ for _,skill in ipairs(skillCycle.collect(profile))do
+  if skillCycle.ready(skill,now)then skillCycle.available=true;return true end
+ end
+ return false
+end
 local function tryAutoSkill()
  if not cfg.autoSkills then skillCycle.pending=nil;skillCycle.message='OFF';return false end
  if cfg.gameplayMode=='Legit'and route.ground.phase~='skills'then return false end
@@ -1184,9 +1201,7 @@ local function tryAutoSkill()
  if eq.target then skillCycle.message=eq.message;return false end
  local profile=state.profile();if not profile then skillCycle.message='Waiting for skills';return false end
  local learned=skillCycle.collect(profile);skillCycle.count=#learned
- local function ready(skill)
-  return skillCycle.modeAllowed(skill.id)and now>=(skillCycle.blocked[skill.id]or 0)and not state.held_cooldowns()[skill.id]and now>=(state.cooldowns()[skill.id]or 0)and state.player.chakra()>=state.skill_cost(skill)
- end
+ local function ready(skill)return skillCycle.ready(skill,now)end
  local pending=skillCycle.pending
  local eligible={};for _,skill in ipairs(learned)do eligible[skill.id]=true end
  if pending and(not ready(pending.skill)or not eligible[pending.skill.id])then
@@ -1310,15 +1325,19 @@ end
 local function bossRoot(model)return model:FindFirstChild('HumanoidRootPart')or model.PrimaryPart end
 local raidPreparation
 local bossSpawnCache={}
-local function bossRespawn(boss)
- local aliveList=workspace:GetAttribute(quests.ALIVE_ATTRIBUTE or'bosses_alive')
- if type(aliveList)=='string'then
-  for id in aliveList:gmatch('[^,]+')do if id:match('^%s*(.-)%s*$')==boss.id then bossSpawnCache[boss.id]=nil;return {ready=true,label='Ready',seconds=0}end end
- end
+local function bossSnapshot()
+ local ready={}
+ local ids=workspace:GetAttribute(quests.ALIVE_ATTRIBUTE or'bosses_alive')
+ if type(ids)=='string'then for id in ids:gmatch('[^,]+')do ready[id:match('^%s*(.-)%s*$')]=true end end
  for _,model in ipairs(liveBossModels())do
-  local health=model:FindFirstChildOfClass('Humanoid')
-  if model:GetAttribute('boss')==boss.id and health and health.Health>0 then return {ready=true,label='Ready',seconds=0}end
+  local id=model:GetAttribute('boss')
+  local h=model:FindFirstChildOfClass('Humanoid')
+  if id and h and h.Health>0 then ready[id]=true end
  end
+ return ready
+end
+local function bossRespawn(boss,ready)
+ if ready[boss.id]then bossSpawnCache[boss.id]=nil;return {ready=true,label='Ready',seconds=0}end
  if not boss.lair then
   local plan=raidPreparation and raidPreparation(boss.id)
   return {ready=false,label=plan and plan.label or'Raid · Waiting'}
@@ -1345,28 +1364,34 @@ end
 local bossTimers={at=-math.huge,states={}}
 local function updateBossTimers(force)
  if not force and os.clock()-bossTimers.at<.1 then return end
- bossTimers.at=os.clock()
- for _,boss in ipairs(bossCatalog)do bossTimers.states[boss.id]=bossRespawn(boss)end
+ bossTimers.at=os.clock();local ready=bossSnapshot()
+ for _,boss in ipairs(bossCatalog)do bossTimers.states[boss.id]=bossRespawn(boss,ready)end
 end
 local function validBoss(object)
- if not object or not object.Parent then return false end
+ if not object or not object:IsDescendantOf(workspace)then return false end
  local id=object:GetAttribute('boss')
- if id=='kuromu'and state.profile().level<kuromuRaid.QUEST.level or id=='shukako'and state.profile().level<shukakoRaid.QUEST.level then return false end
+ if id=='kuromu'or id=='shukako'then
+  local profile=state.profile()
+  if not profile or (profile.level or 0)<(id=='kuromu'and kuromuRaid or shukakoRaid).QUEST.level then return false end
+ end
  local missions=bossTimers.missions
- if cfg.bossAutoQuest and missions and os.clock()<(missions.blocked[id]or 0)and state.quest().id~=id then return false end
+ if cfg.bossAutoQuest and missions and os.clock()<(missions.blocked[id]or 0)and (state.quest()or{}).id~=id then return false end
  local h=object:FindFirstChildOfClass('Humanoid')
  return cfg.bossSelection[object:GetAttribute('boss')]==true and h~=nil and h.Health>0 and bossRoot(object)~=nil
 end
 local function selectBoss()
- local active=state.quest();local definition=active.id~=''and quests.get(active.id)
+ local active=state.quest()or{};local definition=active.id and active.id~=''and quests.get(active.id)
+ local models
  if cfg.bossAutoQuest and definition and definition.goal=='boss'then
-  for _,object in ipairs(liveBossModels())do if validBoss(object)and questTargetMatch(definition,object:GetAttribute('boss'))then bossTarget=object;return object end end
+  if validBoss(bossTarget) and questTargetMatch(definition,bossTarget:GetAttribute('boss'))then return bossTarget end
+  models=liveBossModels()
+  for _,object in ipairs(models)do if validBoss(object)and questTargetMatch(definition,object:GetAttribute('boss'))then bossTarget=object;return object end end
  end
  if validBoss(bossTarget)then return bossTarget end
  bossTarget=nil
  local _,_,root=character();local distance
  if not root then return end
- for _,object in ipairs(liveBossModels())do if validBoss(object)then
+ for _,object in ipairs(models or liveBossModels())do if validBoss(object)then
   local d=(bossRoot(object).Position-root.Position).Magnitude
   if not distance or d<distance then bossTarget=object;distance=d end
  end end
@@ -1564,19 +1589,23 @@ do
   if mode~='boss'or not cfg.bossAutoQuest then return end
   local id=enemy:GetAttribute('boss');local q=missions.definition(id)
   local profile=state.profile();if not profile then stopMove();return 'Waiting for mission profile'end
-  local active=state.quest();local plan=missions.plan(q,active,profile.level,q and(not quests.offered or quests.offered(q)))
+  local active=state.quest()or{id=''};local plan=missions.plan(q,active,profile.level,q and(not quests.offered or quests.offered(q)))
   missions.boss=id;missions.quest=q and q.id or nil
   if plan=='none'or plan=='unavailable'then missions.message=plan=='none'and'No native mission for this boss'or'Boss mission unavailable here';return end
   if plan=='ready'then
    if missions.confirmed~=active.id then missions.accepted+=1;missions.confirmed=active.id end
    missions.pending=nil;missions.blocked[id]=nil;missions.rewardSince=nil;missions.message='Mission active · '..q.title;return
   end
-  if plan=='reward'then stopMove();missions.message='Waiting for boss mission reward';return missions.message end
+  if plan=='reward'then
+   if missions.rewardId~=active.id or not missions.rewardSince then missions.rewardId=active.id;missions.rewardSince=os.clock()end
+   if os.clock()-missions.rewardSince>=2 then missions.message='Reward pending';return end
+   stopMove();missions.message='Waiting for boss mission reward';return missions.message
+  end
   local now=os.clock();missions.confirmed=nil
   if plan=='replace'then
    local previous=quests.get(active.id)
    if previous and(active.progress or 0)>=(previous.count or 1)then
-    if missions.rewardId~=active.id then missions.rewardId=active.id;missions.rewardSince=now end
+    if missions.rewardId~=active.id or not missions.rewardSince then missions.rewardId=active.id;missions.rewardSince=now end
     if now-(missions.rewardSince or now)<2 then stopMove();missions.message='Waiting for previous mission reward';return missions.message end
    end
    -- El boton nativo de aceptar ya reemplaza la mision anterior; no hace falta abandonarla primero.
@@ -1593,13 +1622,27 @@ do
    end
    pending.tries+=1;pending.stage='accept';pending.at=now;network.quest_talk.Fire(entry.id)
   elseif pending.stage=='accept'and now-pending.at>=.25 then
-   if running and mode=='boss'and state.quest().id~=q.id then network.quest_accept.Fire(entry.id)end
+   if running and mode=='boss'and (state.quest()or{}).id~=q.id then network.quest_accept.Fire(entry.id)end
    pending.stage='wait';pending.at=now
   elseif pending.stage=='wait'and now-pending.at>=2 then pending.stage='talk'end
   missions.message='Accepting '..q.title..' mission';return missions.message
  end
 end
+-- Mide vida observada. Desaparecer del mapa no equivale a una derrota.
+function bossTimers.observe(enemy)
+ local h=enemy:FindFirstChildOfClass('Humanoid')
+ if not h or h.Health<=0 then return end
+ local now=os.clock()
+ if bossTimers.focus~=h then
+  bossTimers.focus=h;bossTimers.started=now;bossTimers.lastDrop=now
+ elseif h.Health<bossTimers.hp then bossTimers.lastDrop=now end
+ bossTimers.hp=h.Health
+ local pct=math.clamp(math.ceil(h.Health*100/math.max(1,h.MaxHealth)),0,100)
+ bossTimers.readout=('%s   %d%% HP   %.0fs'):format(enemy.Name,pct,now-bossTimers.started)
+ if now-bossTimers.lastDrop>=6 then bossTimers.readout..='   /   No HP change' end
+end
 local function bossStep()
+ bossTimers.readout=nil
  local _,h=character()
  if not h or h.Health<=0 then bossTarget=nil;stopMove();return 'Waiting for respawn'end
  if state.screen()~='game'then stopMove();return 'Enter the game to begin'end
@@ -1624,9 +1667,11 @@ local function bossStep()
  end
  local missionWait=bossTimers.missions.ensure(enemy);if missionWait then return missionWait end
  if not hover(enemy)then return 'Moving to '..enemy.Name end
+ bossTimers.observe(enemy)
  local why=attackSelected();if why then return why end
  local health=enemy:FindFirstChildOfClass('Humanoid')
- return enemy.Name..' | HP '..math.ceil(health.Health)..'/'..math.ceil(health.MaxHealth)
+ if not health or health.Health<=0 then return 'Checking boss status'end
+ return 'Melee'
 end
 -- Ascensos: solo cuentan los requisitos confirmados por el juego.
 local function rankPlan(progress,profile,goal)
@@ -1914,31 +1959,20 @@ local function build(class,parent,properties)
  end
  return object
 end
-local panel=build('Frame',gui,{Size=UDim2.fromOffset(490,470),AnchorPoint=Vector2.new(.5,.5),Position=UDim2.fromScale(.5,.5),BackgroundTransparency=.07,BackgroundColor3=Color3.fromRGB(15,14,20),BorderSizePixel=0,Active=true})
+local panel=build('Frame',gui,{Size=UDim2.fromOffset(630,464),AnchorPoint=Vector2.new(.5,.5),Position=UDim2.fromScale(.5,.5),BackgroundTransparency=.07,BackgroundColor3=Color3.fromRGB(15,14,20),BorderSizePixel=0,Active=true})
 build('UICorner',panel,{CornerRadius=UDim.new(0,10)})
 local outline=build('UIStroke',panel,{Color=Color3.fromRGB(155,105,220),Transparency=.2,Thickness=1.2})
 local scale=build('UIScale',panel,{Scale=.86})
 local camera=workspace.CurrentCamera
 local function resize()
  if not camera then return end
- scale.Scale=math.min(.86,(camera.ViewportSize.X-28)/490,(camera.ViewportSize.Y-28)/470)
+ scale.Scale=math.min(.86,(camera.ViewportSize.X-28)/630,(camera.ViewportSize.Y-28)/464)
 end
 resize()
 if camera then table.insert(connections,camera:GetPropertyChangedSignal('ViewportSize'):Connect(resize))end
 build('UIGradient',panel,{Rotation=115,Color=ColorSequence.new({ColorSequenceKeypoint.new(0,Color3.fromRGB(255,255,255)),ColorSequenceKeypoint.new(.55,Color3.fromRGB(225,215,245)),ColorSequenceKeypoint.new(1,Color3.fromRGB(170,145,215))})})
-local glow=build('Frame',panel,{Name='Glow',Position=UDim2.fromOffset(-3,-3),Size=UDim2.new(1,6,1,6),BackgroundTransparency=1,ZIndex=0})
-build('UICorner',glow,{CornerRadius=UDim.new(0,12)})
-local halo=build('UIStroke',glow,{Color=Color3.fromRGB(137,79,211),Thickness=5,Transparency=.9})
-local pulse=TweenService:Create(halo,TweenInfo.new(2.4,Enum.EasingStyle.Sine,Enum.EasingDirection.InOut,-1,true),{Transparency=.72})
-table.insert(visualTweens,pulse);pulse:Play()
-local shimmer=build('Frame',panel,{Position=UDim2.fromOffset(18,42),Size=UDim2.new(1,-36,0,1),BackgroundColor3=Color3.fromRGB(181,134,244),BackgroundTransparency=.25,BorderSizePixel=0})
-local shine=build('UIGradient',shimmer,{Transparency=NumberSequence.new({NumberSequenceKeypoint.new(0,1),NumberSequenceKeypoint.new(.4,.85),NumberSequenceKeypoint.new(.5,0),NumberSequenceKeypoint.new(.6,.85),NumberSequenceKeypoint.new(1,1)}),Offset=Vector2.new(-1,0)})
-local sweep=TweenService:Create(shine,TweenInfo.new(3.2,Enum.EasingStyle.Sine,Enum.EasingDirection.InOut,-1),{Offset=Vector2.new(1,0)})
-table.insert(visualTweens,sweep);sweep:Play()
-scale.Scale*=.97
-local entrance=TweenService:Create(scale,TweenInfo.new(.25,Enum.EasingStyle.Quad,Enum.EasingDirection.Out),{Scale=math.min(.86,scale.Scale/.97)})
-table.insert(visualTweens,entrance);entrance:Play()
-local title=build('TextLabel',panel,{Text='ZoK | Shinobi Origins',Size=UDim2.new(1,-40,0,40),Position=UDim2.fromOffset(18,5),BackgroundTransparency=1,TextColor3=Color3.fromRGB(208,184,244),Font=Enum.Font.GothamBold,TextSize=18,TextXAlignment=Enum.TextXAlignment.Left})
+build('Frame',panel,{Position=UDim2.fromOffset(14,48),Size=UDim2.new(1,-28,0,1),BackgroundColor3=Color3.fromRGB(80,68,102),BorderSizePixel=0})
+local title=build('TextLabel',panel,{Text='ZoK   /   Shinobi Origins',Size=UDim2.fromOffset(320,40),Position=UDim2.fromOffset(18,5),BackgroundTransparency=1,TextColor3=Color3.fromRGB(208,184,244),Font=Enum.Font.GothamBold,TextSize=18,TextXAlignment=Enum.TextXAlignment.Left})
 local rankLabel=build('TextLabel',panel,{Text='Mission rank',Size=UDim2.fromOffset(200,25),Position=UDim2.fromOffset(18,51),BackgroundTransparency=1,TextColor3=Color3.fromRGB(200,200,210),Font=Enum.Font.Gotham,TextSize=13,TextXAlignment=Enum.TextXAlignment.Left})
 local buttons={}
 local toggle
@@ -1960,7 +1994,7 @@ local autoLevelButton
 local autoRankButton
 local capturingKey=false
 local distanceLabel,sliderFill,sliderKnob
-local statusLabel=build('TextLabel',panel,{Text='Ready',Position=UDim2.fromOffset(18,405),Size=UDim2.new(1,-36,0,43),BackgroundTransparency=1,TextColor3=Color3.fromRGB(175,175,188),TextSize=12,Font=Enum.Font.Gotham,TextWrapped=true,TextXAlignment=Enum.TextXAlignment.Left})
+local statusLabel=build('TextLabel',panel,{Text='Ready',Position=UDim2.fromOffset(18,416),Size=UDim2.new(1,-36,0,43),BackgroundTransparency=1,TextColor3=Color3.fromRGB(175,175,188),TextSize=12,Font=Enum.Font.Gotham,TextWrapped=true,TextXAlignment=Enum.TextXAlignment.Left})
 local function refreshBossButtons(force)
  updateBossTimers(force)
  for id,button in pairs(bossButtons)do
@@ -1983,12 +2017,16 @@ do
  end
  function travelModes.paint()
   if not travelModes.container then return end
-  local c,z=travelModes.available();local signature=table.concat(c,',')..'/'..table.concat(z,',')
+  local c,z=travelModes.available()
+  local offset=travelModes.offset or 0
+  local zTop=math.max(391,327+math.ceil(#c/5)*38+8)
+  travelModes.buttons.Z.Position=UDim2.fromOffset(18,zTop-offset)
+  local signature=table.concat(c,',')..'/'..table.concat(z,',')
   if signature~=travelModes.signature then
    travelModes.signature=signature
    for _,list in pairs(travelModes.levels)do for _,record in ipairs(list)do record.connection:Disconnect();record.button:Destroy()end end
    travelModes.levels={C={},Z={}}
-   for _,section in ipairs({{key='C',list=c,y=327},{key='Z',list=z,y=437}})do
+   for _,section in ipairs({{key='C',list=c,y=327-offset},{key='Z',list=z,y=zTop+46-offset}})do
     for i,level in ipairs(section.list)do
      local button=build('TextButton',travelModes.container,{Text=level==0 and'Max'or tostring(level),Position=UDim2.fromOffset(18+((i-1)%5)*92,section.y+math.floor((i-1)/5)*38),Size=UDim2.fromOffset(85,32),BackgroundColor3=Color3.fromRGB(34,32,43),TextColor3=Color3.fromRGB(235,230,245),Font=Enum.Font.GothamBold,TextSize=13,BorderSizePixel=0})
      build('UICorner',button,{CornerRadius=UDim.new(0,6)})
@@ -1997,7 +2035,7 @@ do
     end
    end
   end
-  if manualAimToggle then manualAimToggle.Position=UDim2.fromOffset(18,math.max(535,437+math.ceil(#z/5)*38+20))end
+  if manualAimToggle then manualAimToggle.Position=UDim2.fromOffset(18,zTop+46+math.ceil(#z/5)*38+10-offset)end
   for key,button in pairs(travelModes.buttons)do button.Text=key..' Mode: '..(cfg['mode'..key..'Enabled']and'ON'or'OFF')end
   for key,list in pairs(travelModes.levels)do for _,record in ipairs(list)do record.button.BackgroundColor3=cfg['mode'..key..'Level']==record.level and Color3.fromRGB(103,61,153)or Color3.fromRGB(34,32,43)end end
  end
@@ -2025,11 +2063,13 @@ function api.titleTracker.snapshot()
  return {unlocked=unlocked,total=#rows,rows=rows}
 end
 function api.getTitlesProgress()return api.titleTracker.snapshot()end
-local function paint()
+local function paint(periodic)
+ if periodic and (not gui.Enabled or os.clock()<(api.nextPaint or 0))then return end
+ api.nextPaint=os.clock()+.2
  travelModes.paint()
  for name,button in pairs(route.ground.modeButtons)do button.BackgroundColor3=cfg.gameplayMode==name and Color3.fromRGB(103,61,153)or Color3.fromRGB(34,32,43)end
  for rank,button in pairs(buttons)do button.BackgroundColor3=not cfg.autoLevel and rank==cfg.rank and Color3.fromRGB(103,61,153)or Color3.fromRGB(34,32,43)end
- toggle.Text=running and mode=='quest'and'Auto Quest: ON'or'Auto Quest: OFF';statusLabel.Text=message
+ toggle.Text=running and mode=='quest'and'Auto Quest: ON'or'Auto Quest: OFF';statusLabel.Text=running and mode=='boss'and bossTimers.readout and (bossTimers.readout..'   |   '..message)or message
  if chakraButton then chakraButton.Text=cfg.autoChakra and'Auto Chakra: ON'or'Auto Chakra: OFF'end
  if tony.button then tony.button.Text=running and mode=='tony'and'Auto Susanoo: ON'or'Auto Susanoo: OFF'end
  if bossToggle then bossToggle.Text=running and mode=='boss'and'Auto Boss: ON'or'Auto Boss: OFF'end
@@ -2129,7 +2169,7 @@ function api.getEquipmentPresetState()
  return {selected=cfg.equipmentSlot,filled=filled,message=skillCycle.equipment.message,applying=skillCycle.equipment.target~=nil,backup=cfg.farmEquipment~=nil}
 end
 function api.setAutoSkills(value)cfg.autoSkills=value==true;skillCycle.message=cfg.autoSkills and'Ready'or'OFF';save();paint()end
-function api.setSkillSelected(key,value)assert(table.find(skillKeys,key),'Unknown skill key');cfg.skills[key]=value==true;skillCycle.pending=nil;save();paint()end
+function api.setSkillSelected(key,value)skillCycle.checkAfter=0;assert(table.find(skillKeys,key),'Unknown skill key');cfg.skills[key]=value==true;skillCycle.pending=nil;save();paint()end
 function api.getAutoSkillsState()return {enabled=cfg.autoSkills,selected=table.clone(cfg.skills),message=skillCycle.message,pending=skillCycle.pending and skillCycle.pending.skill.id,attempts=skillCycle.casts,available=skillCycle.count,attemptHistory=table.clone(skillCycle.history),holding=skillCycle.hold.valid()and skillCycle.hold.id or nil}end
 function api.setPvPTarget(userId)
  assert(type(userId)=='number'and userId>0 and userId==math.floor(userId),'Invalid UserId')
@@ -2184,6 +2224,7 @@ function api.setBossSelected(id,value)
  local found=false;for _,boss in ipairs(bossCatalog)do if boss.id==id then found=true;break end end
  assert(found,'Unknown boss')
  cfg.bossSelection[id]=value==true and true or nil
+ if bossTimers.filter then bossTimers.filter()end
  if bossTarget and not validBoss(bossTarget)then bossTarget=nil;if mode=='boss'then stopMove()end end
  save();paint()
 end
@@ -2195,12 +2236,14 @@ function api.setBossAutoQuest(value)
  save();paint()
 end
 function api.setBossEnabled(value)
+ bossTimers.focus=nil;bossTimers.readout=nil
  if value then running=true;cfg.autoSusanoo=false;perfect.release();tony.release();save();pvp.enabled=false;pvp.message='OFF';mode='boss';chosen=nil;bossTarget=nil;stopMove();message='Searching for selected bosses'
  elseif mode=='boss'then running=false;bossTarget=nil;stopMove();message='Paused'end
  paint()
 end
 function api.getBosses()
- local list={};for _,boss in ipairs(bossCatalog)do table.insert(list,{id=boss.id,name=boss.name,level=boss.level,selected=cfg.bossSelection[boss.id]==true,category=boss.category,spawn=bossRespawn(boss)})end
+ updateBossTimers(false)
+ local list={};for _,boss in ipairs(bossCatalog)do table.insert(list,{id=boss.id,name=boss.name,level=boss.level,selected=cfg.bossSelection[boss.id]==true,category=boss.category,spawn=table.clone(bossTimers.states[boss.id])})end
  return list
 end
 function api.setAutoSusanoo(value)
@@ -2277,10 +2320,29 @@ rankLabel.Parent=pages.Quest;toggle.Parent=pages.Quest
  build('UICorner',autoRankButton,{CornerRadius=UDim.new(0,6)})
  table.insert(connections,autoRankButton.Activated:Connect(function()api.setAutoRank(not(running and mode=='rank'))end))
 for _,button in pairs(buttons)do button.Parent=pages.Quest end
-bossLabel.Parent=pages.Boss;bossLabel.Position=UDim2.fromOffset(18,51)
+bossLabel.Size=UDim2.fromOffset(202,25);bossLabel.Parent=pages.Boss;bossLabel.Position=UDim2.fromOffset(18,51)
 local bossList=build('ScrollingFrame',pages.Boss,{Name='BossList',Position=UDim2.fromOffset(18,86),Size=UDim2.new(1,-36,0,178),BackgroundTransparency=1,BorderSizePixel=0,CanvasSize=UDim2.new(),AutomaticCanvasSize=Enum.AutomaticSize.Y,ScrollBarThickness=3,ScrollBarImageColor3=Color3.fromRGB(154,107,210),ScrollingDirection=Enum.ScrollingDirection.Y})
 build('UIGridLayout',bossList,{CellSize=UDim2.new(.5,-6,0,50),CellPadding=UDim2.fromOffset(8,8),FillDirectionMaxCells=2,SortOrder=Enum.SortOrder.LayoutOrder})
 for _,button in pairs(bossButtons)do button.Parent=bossList;button.Position=UDim2.new()end
+do
+ local box=build('TextBox',pages.Boss,{Name='BossSearch',Position=UDim2.fromOffset(222,49),Size=UDim2.fromOffset(250,29),Text='',PlaceholderText='Search bosses',ClearTextOnFocus=false,BackgroundColor3=Color3.fromRGB(38,33,49),TextColor3=Color3.fromRGB(234,227,251),PlaceholderColor3=Color3.fromRGB(185,176,206),Font=Enum.Font.Gotham,TextSize=13,BorderSizePixel=0})
+ build('UICorner',box,{CornerRadius=UDim.new(0,6)})
+ local aliases={flash_ninja='minato',kuromu='kurama',shukako='shukaku'}
+ local function filter()
+  local term=box.Text:lower():match('^%s*(.-)%s*$')
+  local count,selected=0,0
+  for id,b in pairs(bossButtons)do
+   local words=b:GetAttribute('BossName'):lower()..' '..id..' '..(aliases[id]or'')
+   b.Visible=words:find(term,1,true)~=nil
+   if b.Visible then count+=1 end
+   if cfg.bossSelection[id]then selected+=1 end
+  end
+  bossLabel.Text=count==0 and 'No matching bosses' or ('Bosses  %d/%d     %d selected'):format(count,#bossCatalog,selected)
+ end
+ bossTimers.filter=filter
+ table.insert(connections,box:GetPropertyChangedSignal('Text'):Connect(function()bossList.CanvasPosition=Vector2.zero;filter()end))
+ filter()
+end
 bossToggle.Parent=pages.Boss;bossToggle.Position=UDim2.fromOffset(18,282);bossToggle.Size=UDim2.fromOffset(223,38)
 do
  local button=build('TextButton',pages.Boss,{Name='BossAutoQuest',Text='',Position=UDim2.fromOffset(249,282),Size=UDim2.fromOffset(223,38),BackgroundColor3=Color3.fromRGB(49,40,65),TextColor3=Color3.fromRGB(235,230,245),Font=Enum.Font.GothamBold,TextSize=13,BorderSizePixel=0})
@@ -2288,15 +2350,24 @@ do
  table.insert(connections,button.Activated:Connect(function()api.setBossAutoQuest(not cfg.bossAutoQuest)end))
 end
 chakraButton.Parent=pages['Farm Settings'];chakraButton.Position=UDim2.fromOffset(18,155)
-local navigationBar=build('ScrollingFrame',panel,{Name='Navigation',Position=UDim2.fromOffset(18,48),Size=UDim2.new(1,-36,0,33),CanvasSize=UDim2.new(),AutomaticCanvasSize=Enum.AutomaticSize.X,ScrollingDirection=Enum.ScrollingDirection.X,ScrollBarThickness=2,BackgroundTransparency=1,BorderSizePixel=0})
-build('UIListLayout',navigationBar,{FillDirection=Enum.FillDirection.Horizontal,Padding=UDim.new(0,3),SortOrder=Enum.SortOrder.LayoutOrder})
+local navigationBar=build('Frame',panel,{Name='Navigation',Position=UDim2.fromOffset(14,62),Size=UDim2.fromOffset(115,340),BackgroundTransparency=1,BorderSizePixel=0})
+build('UIListLayout',navigationBar,{Padding=UDim.new(0,6),SortOrder=Enum.SortOrder.LayoutOrder})
+build('Frame',panel,{Position=UDim2.fromOffset(138,62),Size=UDim2.fromOffset(1,340),BackgroundColor3=Color3.fromRGB(53,46,67),BorderSizePixel=0})
+do
+ local badge=build('TextLabel',panel,{Text=api.revision..'   /   Game '..game.PlaceVersion,Position=UDim2.fromOffset(342,10),Size=UDim2.fromOffset(154,30),BackgroundTransparency=1,TextColor3=Color3.fromRGB(179,165,205),Font=Enum.Font.GothamMedium,TextSize=13})
+ for i,name in ipairs({'Hide','Close'})do
+  local b=build('TextButton',panel,{Text=name,Position=UDim2.fromOffset(496+(i-1)*62,10),Size=UDim2.fromOffset(56,30),BackgroundColor3=Color3.fromRGB(40,35,54),TextColor3=Color3.fromRGB(228,222,241),Font=Enum.Font.GothamMedium,TextSize=12,BorderSizePixel=0})
+  build('UICorner',b,{CornerRadius=UDim.new(0,7)})
+  table.insert(connections,b.Activated:Connect(function()if i==1 then gui.Enabled=false else api.destroy()end end))
+ end
+end
 for i,name in ipairs({'Farm','Farm Options','PvP','Stats','Titles','Guides','Others','Farm Settings'})do
- local button=build('TextButton',navigationBar,{Text=name=='Farm Settings'and'Settings'or name,LayoutOrder=i,Size=UDim2.fromOffset(name=='Farm Options'and 95 or 68,30),BackgroundColor3=Color3.fromRGB(34,32,43),TextColor3=Color3.fromRGB(235,230,245),Font=Enum.Font.GothamBold,TextSize=12,BorderSizePixel=0})
+ local button=build('TextButton',navigationBar,{Text=name=='Farm Settings'and'Settings'or name,LayoutOrder=i,Size=UDim2.fromOffset(114,37),BackgroundColor3=Color3.fromRGB(34,32,43),TextColor3=Color3.fromRGB(235,230,245),Font=Enum.Font.GothamBold,TextSize=12,BorderSizePixel=0})
  build('UICorner',button,{CornerRadius=UDim.new(0,6)});tabs[name]=button
  table.insert(connections,button.Activated:Connect(function()
   for key,page in pairs(pages)do if key~='Quest'and key~='Boss'then
    page.Visible=key==name
-   TweenService:Create(tabs[key],TweenInfo.new(.18),{BackgroundColor3=key==name and Color3.fromRGB(103,61,153)or Color3.fromRGB(34,32,43)}):Play()
+   TweenService:Create(tabs[key],TweenInfo.new(.09),{BackgroundColor3=key==name and Color3.fromRGB(103,61,153)or Color3.fromRGB(34,32,43)}):Play()
   end end
  end))
 end
@@ -2615,13 +2686,13 @@ table.insert(connections,input.InputBegan:Connect(function(key,processed)
   elseif validHideKey(key.KeyCode.Name)then api.setHideKey(key.KeyCode.Name)end
   return
  end
- if not processed and not input:GetFocusedTextBox()and key.KeyCode.Name==cfg.hideKey then gui.Enabled=not gui.Enabled end
+ if not processed and not input:GetFocusedTextBox()and key.KeyCode.Name==cfg.hideKey then gui.Enabled=not gui.Enabled;if gui.Enabled then paint()end end
 end))
 paint()
 -- Actualizacion independiente del farm y de la visibilidad del menu.
 local bossRefreshAt=0
 table.insert(connections,RunService.Heartbeat:Connect(function()
- if not alive or os.clock()-bossRefreshAt<.1 then return end
+ if not alive or os.clock()-bossRefreshAt<.25 then return end
  bossRefreshAt=os.clock();refreshBossButtons()
 end))
 table.insert(connections,workspace:GetAttributeChangedSignal(quests.ALIVE_ATTRIBUTE or'bosses_alive'):Connect(function()
@@ -2633,7 +2704,7 @@ local function watchBossZone(zone)
  for _,attribute in ipairs({'boss_at','active_boss'})do
   table.insert(connections,zone:GetAttributeChangedSignal(attribute):Connect(function()if alive then refreshBossButtons(true)end end))
  end
- refreshBossButtons(true)
+ bossTimers.at=-math.huge
 end
 local zones=workspace:FindFirstChild('quest_zones')
 if zones then
@@ -2647,7 +2718,7 @@ table.insert(connections,Tags:GetInstanceAddedSignal('quest_spawn'):Connect(watc
 ;(function()
  for _,name in ipairs({'Farm','Farm Options','PvP','Stats','Titles','Guides','Others','Farm Settings'})do
   local page=pages[name]
-  page.Position=UDim2.fromOffset(0,86);page.Size=UDim2.new(1,0,0,314);page.ClipsDescendants=true
+  page.Position=UDim2.fromOffset(140,62);page.Size=UDim2.fromOffset(490,342);page.ClipsDescendants=true
   for _,child in ipairs(page:GetChildren())do
    if child:IsA('GuiObject')then child.Position-=UDim2.fromOffset(0,46)end
   end
@@ -2658,12 +2729,13 @@ table.insert(connections,Tags:GetInstanceAddedSignal('quest_spawn'):Connect(watc
    build('UIPadding',page,{PaddingBottom=UDim.new(0,12)})
   end
  end
- build('Frame',panel,{Name='FooterDivider',Position=UDim2.fromOffset(18,401),Size=UDim2.new(1,-36,0,1),BackgroundColor3=Color3.fromRGB(100,79,130),BackgroundTransparency=.55,BorderSizePixel=0})
+ travelModes.offset=46
+ build('Frame',panel,{Name='FooterDivider',Position=UDim2.fromOffset(18,413),Size=UDim2.new(1,-36,0,1),BackgroundColor3=Color3.fromRGB(100,79,130),BackgroundTransparency=.55,BorderSizePixel=0})
 end)()
 if cfg.autoSusanoo then api.setAutoSusanoo(true)end
 task.spawn(function()
  while alive do
-  if running and player:GetAttribute('suzanu_game')==nil then local ok,result=pcall(mode=='tony'and tony.step or(mode=='rank'and autoRankStep or(mode=='boss'and bossStep or step)));if alive then message=ok and(result or'Ready')or('Error: '..tostring(result));if cfg.gameplayMode=='Legit'and route.goal then message=message..' | '..route.ground.status end;paint()end end
+  if running and player:GetAttribute('suzanu_game')==nil then local ok,result=pcall(mode=='tony'and tony.step or(mode=='rank'and autoRankStep or(mode=='boss'and bossStep or step)));if alive then message=ok and(result or'Ready')or('Error: '..tostring(result));if cfg.gameplayMode=='Legit'and route.goal then message=message..' | '..route.ground.status end;paint(true)end end
   task.wait(.08)
  end
 end)
