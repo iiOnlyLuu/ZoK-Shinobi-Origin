@@ -1,4 +1,4 @@
--- ZoK | Shinobi Origins | r32
+-- ZoK | Shinobi Origins | r33
 local Players=game:GetService('Players')
 local RS=game:GetService('ReplicatedStorage')
 local Tags=game:GetService('CollectionService')
@@ -40,7 +40,7 @@ local aim=requireGame(client.aim)
 local abilities=requireGame(RS.shared.config.abilities)
 local kuromuRaid=requireGame(RS.shared.config.kuromu)
 local shukakoRaid=requireGame(RS.shared.config.shukako)
-local api={revision='r32'}
+local api={revision='r33'}
 api.titleTracker={config=requireGame(RS.shared.config.titles),rows={}}
 if env.ZoKShinobi then env.ZoKShinobi.destroy()end
 env.ZoKShinobi=api
@@ -601,6 +601,8 @@ local function advance(dt)
  end
  if route.expected and(r.Position-route.expected).Magnitude>10 and os.clock()-(route.lastCorrection or 0)>1 then
   route.speed=math.max(30,route.speed*.6);route.corrections+=1;route.lastCorrection=os.clock()
+ elseif route.speed<120 and os.clock()-(route.lastCorrection or 0)>5 then
+  route.speed=math.min(120,route.speed+math.min(dt,.1)*6)
  end
  local delta=route.goal-r.Position
  local velocity=delta.Magnitude>.2 and delta.Unit*math.min(route.speed,delta.Magnitude/math.max(dt,.01))or Vector3.zero
@@ -1254,6 +1256,8 @@ local function attackSelected()
    ground.aim();if tryAutoSkill()then return skillCycle.message end;return 'Waiting for a ready skill'
   end
   if ground.phase~='melee'or not ground.inCombat(root)then return ground.status end
+  -- Una habilidad pendiente de la fase anterior no debe bloquear los golpes.
+  skillCycle.pending=nil
   ground.aim()
  end
  if state.cast()or state.aiming()then return 'Waiting for skill'end
@@ -1490,8 +1494,11 @@ function bossTimers.areaGoal(at)
  if cfg.gameplayMode=='Legit'then return at end
  return at+Vector3.new(0,cfg.distance,0)
 end
-local function raidFight(model)
- local wait=bossTimers.missions.ensure(model);if wait then return wait end
+local function raidFight(model,prerequisite)
+ -- Las misiones opcionales de los requisitos solo se hacen si se marco ese jefe.
+ if not prerequisite or cfg.bossSelection[model:GetAttribute('boss')]then
+  local wait=bossTimers.missions.ensure(model);if wait then return wait end
+ end
  if not hover(model)then return 'Moving to '..model.Name end
  bossTimers.observe(model)
  local why=attackSelected();return why or('Raid combat · '..model.Name)
@@ -1547,7 +1554,7 @@ local function selectedRaidStep()
    raidFocus=id;return label
   elseif plan.kind=='prerequisite'then
    local prerequisite=liveBossId(plan.boss)
-   if prerequisite then raidFocus=id;return plan.label..' | '..raidFight(prerequisite)end
+   if prerequisite then raidFocus=id;return plan.label..' | '..raidFight(prerequisite,true)end
    local approaching,waitReason=approachBossArea(plan.boss)
    if approaching then raidFocus=id;return plan.label..' | Waiting for prerequisite boss'end
    notice=notice or waitReason or(plan.label..' · Area not loaded')
@@ -1637,12 +1644,26 @@ do
  end
 end
 -- Mide vida observada. Desaparecer del mapa no equivale a una derrota.
+function bossTimers.clearWatch()
+ if bossTimers.watch then bossTimers.watch:Disconnect();bossTimers.watch=nil end
+ bossTimers.focus=nil
+end
 function bossTimers.observe(enemy)
  local h=enemy:FindFirstChildOfClass('Humanoid')
  if not h or h.Health<=0 then return end
  local now=os.clock()
  if bossTimers.focus~=h then
+  bossTimers.clearWatch()
   bossTimers.focus=h;bossTimers.started=now;bossTimers.lastDrop=now
+  local id=enemy:GetAttribute('boss')
+  bossTimers.watch=h.HealthChanged:Connect(function(value)
+   if value>0 or bossTimers.focus~=h then return end
+   if alive and running and mode=='boss' then
+    bossTimers.lastResult={id=id,seconds=math.floor((os.clock()-now)*10)/10,gameplayMode=cfg.gameplayMode,autoQuest=cfg.bossAutoQuest}
+    bossTimers.observed=(bossTimers.observed or 0)+1
+   end
+   bossTimers.clearWatch()
+  end)
  elseif h.Health<bossTimers.hp then bossTimers.lastDrop=now end
  bossTimers.hp=h.Health
  local pct=math.clamp(math.ceil(h.Health*100/math.max(1,h.MaxHealth)),0,100)
@@ -2081,7 +2102,7 @@ local function paint(periodic)
  toggle.Text=running and mode=='quest'and'Auto Quest: ON'or'Auto Quest: OFF';statusLabel.Text=running and mode=='boss'and bossTimers.readout and (bossTimers.readout..'   |   '..message)or message
  if chakraButton then chakraButton.Text=cfg.autoChakra and'Auto Chakra: ON'or'Auto Chakra: OFF'end
  if tony.button then tony.button.Text=running and mode=='tony'and'Auto Susanoo: ON'or'Auto Susanoo: OFF'end
- if bossToggle then bossToggle.Text=running and mode=='boss'and'Auto Boss: ON'or'Auto Boss: OFF'end
+ if bossToggle then bossToggle.Text=('Auto Boss: %s   |   0 HP: %d'):format(running and mode=='boss'and'ON'or'OFF',bossTimers.observed or 0)end
  if bossTimers.missions.toggle then bossTimers.missions.toggle.Text=cfg.bossAutoQuest and'Auto Quest: ON'or'Auto Quest: OFF';bossTimers.missions.toggle.BackgroundColor3=cfg.bossAutoQuest and Color3.fromRGB(103,61,153)or Color3.fromRGB(34,32,43)end
  if statsToggle then statsToggle.Text=cfg.autoStats and'Auto Stats: ON'or'Auto Stats: OFF'end
  if statsHint then statsHint.Text=autoStats.message end
@@ -2245,7 +2266,7 @@ function api.setBossAutoQuest(value)
  save();paint()
 end
 function api.setBossEnabled(value)
- bossTimers.focus=nil;bossTimers.readout=nil
+ bossTimers.clearWatch();bossTimers.readout=nil
  if value then running=true;cfg.autoSusanoo=false;perfect.release();tony.release();save();pvp.enabled=false;pvp.message='OFF';mode='boss';chosen=nil;bossTarget=nil;stopMove();message='Searching for selected bosses'
  elseif mode=='boss'then running=false;bossTarget=nil;stopMove();message='Paused'end
  paint()
@@ -2280,7 +2301,11 @@ function api.getNavigationState()local _,h=character();return {revision=api.revi
 function api.getAutoChakraState()return {enabled=cfg.autoChakra,current=state.player.chakra(),maximum=state.player.chakra_max(),status=chakraStatus,restarts=autoCharge.restarts}end
 function api.setAutoChakra(value)cfg.autoChakra=value==true;if not cfg.autoChakra then releaseAutoCharge();autoCharge.lastValue=nil;autoCharge.retryAfter=0 end;chakraStatus=cfg.autoChakra and'Ready'or'OFF';save();paint()end
 function api.getState()return {revision=api.revision,gameplayMode=cfg.gameplayMode,combatDistance=cfg.legitDistance,navigation=route.ground.status,autoSusanoo=running and mode=='tony',antiAfk=alive and antiAfk.enabled,airSkills=cfg.airSkills,travelModes=travelModes.message,modeBar=state.mode(),autoRank=running and mode=='rank',rankGoal=rankGoal,autoLevel=cfg.autoLevel,hideKey=cfg.hideKey,mode=mode,bossEnabled=running and mode=='boss',bossAutoQuest=cfg.bossAutoQuest,bossSelection=table.clone(cfg.bossSelection),bossTarget=bossTarget and bossTarget.Name,autoChakra=cfg.autoChakra,chakraStatus=chakraStatus,chakra=state.player.chakra(),chakraMax=state.player.chakra_max(),rank=cfg.rank,enabled=running,message=message,quest=state.quest(),destination=route.goal and tostring(route.goal),travelSpeed=cfg.gameplayMode=='Legit'and(route.ground.speed or 0)or route.speed,corrections=route.corrections,hoverHeight=cfg.distance,weaponSlot=cfg.weaponSlot,following=route.follow~=nil}end
+function api.getBossResults()
+ return {observed=bossTimers.observed or 0,last=bossTimers.lastResult and table.clone(bossTimers.lastResult)}
+end
 function api.destroy()
+ bossTimers.clearWatch()
  if api.closeBossMap then api.closeBossMap(false)end
  skillCycle.hold.destroy();skillCycle.equipment.flush();alive=false;running=false;route.ground.destroy();for _,list in pairs(travelModes.levels)do for _,record in ipairs(list)do record.connection:Disconnect()end end;tony.release();perfect.release();pcall(releaseAutoCharge);manualAim.target=nil;if combat.attack==manualAim.attack then combat.attack=manualAim.originalAttack end;pvp.enabled=false;if aim.point==silentAimPoint then aim.point=originalAimPoint end;for _,connection in ipairs(pvpListConnections)do connection:Disconnect()end;if state.skill_gate==airSkillGate then state.skill_gate=originalSkillGate end;releaseModeCharge();stopMove();for _,connection in ipairs(connections)do connection:Disconnect()end
  for _,tween in ipairs(visualTweens)do tween:Cancel()end
