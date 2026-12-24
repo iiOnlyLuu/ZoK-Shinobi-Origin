@@ -1,4 +1,4 @@
--- ZoK | Shinobi Origins | r33
+-- ZoK | Shinobi Origins | r34
 local Players=game:GetService('Players')
 local RS=game:GetService('ReplicatedStorage')
 local Tags=game:GetService('CollectionService')
@@ -40,7 +40,7 @@ local aim=requireGame(client.aim)
 local abilities=requireGame(RS.shared.config.abilities)
 local kuromuRaid=requireGame(RS.shared.config.kuromu)
 local shukakoRaid=requireGame(RS.shared.config.shukako)
-local api={revision='r33'}
+local api={revision='r34'}
 api.titleTracker={config=requireGame(RS.shared.config.titles),rows={}}
 if env.ZoKShinobi then env.ZoKShinobi.destroy()end
 env.ZoKShinobi=api
@@ -1495,8 +1495,8 @@ function bossTimers.areaGoal(at)
  return at+Vector3.new(0,cfg.distance,0)
 end
 local function raidFight(model,prerequisite)
- -- Las misiones opcionales de los requisitos solo se hacen si se marco ese jefe.
- if not prerequisite or cfg.bossSelection[model:GetAttribute('boss')]then
+ -- Aceptar la mision de Zaruto cancela la de Kuromu, incluso con ambos marcados.
+ if not prerequisite then
   local wait=bossTimers.missions.ensure(model);if wait then return wait end
  end
  if not hover(model)then return 'Moving to '..model.Name end
@@ -1673,7 +1673,7 @@ end
 local function bossStep()
  bossTimers.readout=nil
  local _,h=character()
- if not h or h.Health<=0 then bossTarget=nil;stopMove();return 'Waiting for respawn'end
+ if not h or h.Health<=0 then bossTimers.clearWatch();bossTarget=nil;stopMove();return 'Waiting for respawn'end
  if state.screen()~='game'then stopMove();return 'Enter the game to begin'end
  if next(cfg.bossSelection)==nil then stopMove();return 'Select one or more bosses'end
  local raidNotice
@@ -2254,6 +2254,7 @@ function api.setBossSelected(id,value)
  local found=false;for _,boss in ipairs(bossCatalog)do if boss.id==id then found=true;break end end
  assert(found,'Unknown boss')
  cfg.bossSelection[id]=value==true and true or nil
+ if not value and bossTimers.focus then bossTimers.clearWatch()end
  if bossTimers.filter then bossTimers.filter()end
  if bossTarget and not validBoss(bossTarget)then bossTarget=nil;if mode=='boss'then stopMove()end end
  save();paint()
@@ -2293,7 +2294,7 @@ end
 function api.getFarmForms()local c,z=travelModes.available();return {C={enabled=cfg.modeCEnabled,level=cfg.modeCLevel,available=c},Z={enabled=cfg.modeZEnabled,level=cfg.modeZLevel,available=z}}end
 function api.setGameplayMode(value)
  assert(value=='Illegal'or value=='Legit','Invalid gameplay mode')
- if cfg.gameplayMode~=value then stopMove();releaseModeCharge();manualAim.target=nil;pvp.enabled=false;cfg.gameplayMode=value;chosen=nil;bossTarget=nil end
+ if cfg.gameplayMode~=value then bossTimers.clearWatch();stopMove();releaseModeCharge();manualAim.target=nil;pvp.enabled=false;cfg.gameplayMode=value;chosen=nil;bossTarget=nil end
  skillCycle.pending=nil;skillCycle.checkAfter=0
  save();paint()
 end
