@@ -1,4 +1,4 @@
--- ZoK | Shinobi Origins | r31
+-- ZoK | Shinobi Origins | r32
 local Players=game:GetService('Players')
 local RS=game:GetService('ReplicatedStorage')
 local Tags=game:GetService('CollectionService')
@@ -40,7 +40,7 @@ local aim=requireGame(client.aim)
 local abilities=requireGame(RS.shared.config.abilities)
 local kuromuRaid=requireGame(RS.shared.config.kuromu)
 local shukakoRaid=requireGame(RS.shared.config.shukako)
-local api={revision='r31'}
+local api={revision='r32'}
 api.titleTracker={config=requireGame(RS.shared.config.titles),rows={}}
 if env.ZoKShinobi then env.ZoKShinobi.destroy()end
 env.ZoKShinobi=api
@@ -1416,10 +1416,10 @@ local function liveBossId(id)
   if model:GetAttribute('boss')==id and h and h.Health>0 and bossRoot(model)then return model end
  end
 end
-local function raidAwake(id)
- if liveBossId(id)then return true end
+local function raidAwake(id,model)
+ if model then return true end
  local list=workspace:GetAttribute(quests.ALIVE_ATTRIBUTE or'bosses_alive')
- if type(list)=='string'then for value in list:gmatch('[^,]+')do if value==id then return true end end end
+ if type(list)=='string'then for value in list:gmatch('[^,]+')do if value:match('^%s*(.-)%s*$')==id then return true end end end
  if id=='kuromu'then local gate=kuromuRaid.map_part(kuromuRaid.GATE);return gate and gate:GetAttribute('open')==true or false end
  return false
 end
@@ -1430,6 +1430,8 @@ local function raidPlan(id,profile,rank,awake,cycle,now)
  if profile.level<needed then return {kind='level',label='Requires Lv '..needed}end
  if awake then return {kind='spawn',label='Raid awake'}end
  if cycle and cycle.payment then return {kind='payment',label='Paid · Waiting for spawn'}end
+ if not cfg.bossAutoQuest then return {kind='passive',label='Waiting for active raid · Auto Quest OFF'}end
+ if not rank then return {kind='passive',label='Waiting for raid data'}end
  if id=='kuromu'then
   if not rank.kuromu_quest then return {kind='accept',label='Accept Kuromu mission'}end
   if raidOwned(profile,definition.item)>0 then return {kind='deliver',label='Ready · Pay Kuromu Chakra'}end
@@ -1442,8 +1444,8 @@ local function raidPlan(id,profile,rank,awake,cycle,now)
 end
 -- El estado del servidor prevalece sobre referencias de jefes destruidos.
 local function reconcileRaid(id,rank,cycle,now)
- local awake=raidAwake(id)
  local model=liveBossId(id)
+ local awake=raidAwake(id,model)
  if awake then
   cycle.seenAlive=true;cycle.absentSince=nil
   if model then cycle.health=model:FindFirstChildOfClass('Humanoid')end
@@ -1451,7 +1453,7 @@ local function reconcileRaid(id,rank,cycle,now)
  end
  if not cycle.seenAlive then return false end
  local finished=cycle.health and cycle.health.Health<=0
- if id=='shukako'and rank.shukako_quest then finished=true end
+ if id=='shukako'and rank and rank.shukako_quest then finished=true end
  local list=workspace:GetAttribute(quests.ALIVE_ATTRIBUTE or'bosses_alive')
  if type(list)=='string'then
   cycle.absentSince=cycle.absentSince or now
@@ -1484,9 +1486,14 @@ local function raidPoint(definition)
  local npcs=workspace:FindFirstChild('rank_npcs');local npc=npcs and npcs:FindFirstChild(definition.config.name)
  return npc and position(npc)
 end
+function bossTimers.areaGoal(at)
+ if cfg.gameplayMode=='Legit'then return at end
+ return at+Vector3.new(0,cfg.distance,0)
+end
 local function raidFight(model)
  local wait=bossTimers.missions.ensure(model);if wait then return wait end
  if not hover(model)then return 'Moving to '..model.Name end
+ bossTimers.observe(model)
  local why=attackSelected();return why or('Raid combat · '..model.Name)
 end
 local function approachBossArea(id)
@@ -1499,7 +1506,7 @@ local function approachBossArea(id)
   local seconds=math.ceil(spawnAt-workspace:GetServerTimeNow())
   return false,metadata.name..' respawn '..string.format('%02d:%02d',math.floor(seconds/60),seconds%60)
  end
- if at then move(at+Vector3.new(0,cfg.distance,0),12);return true end
+ if at then move(bossTimers.areaGoal(at),12);return true end
  return false
 end
 local function selectedRaidStep()
@@ -1510,7 +1517,7 @@ local function selectedRaidStep()
   local rank=state.rank()
   local awake=reconcileRaid(id,rank,cycle,now)
   local plan=raidPlan(id,profile,rank,awake,cycle,now)
-  if plan.kind=='level'or plan.kind=='cooldown'then notice=notice or plan.label
+  if plan.kind=='level'or plan.kind=='cooldown'or plan.kind=='passive'then notice=notice or plan.label
   else offers[#offers+1]={id=id,definition=definition,cycle=cycle,plan=plan}end
  end end
  table.sort(offers,function(a,b)
@@ -1536,6 +1543,7 @@ local function selectedRaidStep()
     if payment.consumed then label='Paid; spawn not confirmed · Duplicate payment blocked'
     else cycle.payment=nil;cycle.retryAt=now+10;raidFocus=nil;notice=label;continue end
    end
+   if not cfg.bossAutoQuest then notice=notice or label;continue end
    raidFocus=id;return label
   elseif plan.kind=='prerequisite'then
    local prerequisite=liveBossId(plan.boss)
@@ -1649,6 +1657,7 @@ local function bossStep()
  if next(cfg.bossSelection)==nil then stopMove();return 'Select one or more bosses'end
  local raidNotice
  if not validBoss(bossTarget)then
+  if bossTarget then bossTarget=nil;skillCycle.pending=nil;skillCycle.checkAfter=0;stopMove()end
   local raidMessage;raidMessage,raidNotice=selectedRaidStep()
   if raidMessage then return raidMessage end
  end
@@ -1658,11 +1667,11 @@ local function bossStep()
   local zones=workspace:FindFirstChild('quest_zones');local _,_,root=character();local nearest,distance
   if zones and root then for _,zone in ipairs(zones:GetChildren())do
    local id=zone:GetAttribute('active_boss');local at=position(zone);local spawnAt=zone:GetAttribute('boss_at')
-   if cfg.bossSelection[id]==true and at and type(spawnAt)=='number'and spawnAt<=workspace:GetServerTimeNow()then
+   if cfg.bossSelection[id]==true and at and (not cfg.bossAutoQuest or os.clock()>=(bossTimers.missions.blocked[id]or 0))and (not spawnAt or type(spawnAt)=='number'and spawnAt<=workspace:GetServerTimeNow())then
     local d=(at-root.Position).Magnitude;if not distance or d<distance then nearest=at;distance=d end
    end
   end end
-  if nearest and not move(nearest+Vector3.new(0,cfg.distance,0),15)then return 'Going to selected boss area'end
+  if nearest and not move(bossTimers.areaGoal(nearest),15)then return 'Going to selected boss area'end
   stopMove();return raidNotice or'Waiting for selected bosses to respawn'
  end
  local missionWait=bossTimers.missions.ensure(enemy);if missionWait then return missionWait end
@@ -2264,7 +2273,7 @@ function api.getFarmForms()local c,z=travelModes.available();return {C={enabled=
 function api.setGameplayMode(value)
  assert(value=='Illegal'or value=='Legit','Invalid gameplay mode')
  if cfg.gameplayMode~=value then stopMove();releaseModeCharge();manualAim.target=nil;pvp.enabled=false;cfg.gameplayMode=value;chosen=nil;bossTarget=nil end
- if value=='Legit'then cfg.autoSkills=true end
+ skillCycle.pending=nil;skillCycle.checkAfter=0
  save();paint()
 end
 function api.getNavigationState()local _,h=character();return {revision=api.revision,manualControl=route.ground.manual(),cameraControlled=false,inputMethod='native movement vector',segmented=route.ground.localRouting==true,gameplayMode=cfg.gameplayMode,status=route.ground.status,phase=route.ground.phase,aimAttemptAccuracy=.9,keys=table.clone(route.ground.keys or{}),index=route.ground.index,waypoints=route.ground.points and #route.ground.points or 0,hasFlightForce=route.velocity~=nil,holdingForward=route.ground.forward==true,walkSpeed=h and h.WalkSpeed,computing=route.ground.computing}end
